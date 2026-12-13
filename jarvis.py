@@ -13,7 +13,7 @@ from pathlib import Path
 import tkinter as tk
 
 import pyautogui
-from PIL import Image, ImageGrab, ImageTk
+from PIL import Image, ImageDraw, ImageGrab, ImageTk
 
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
@@ -56,6 +56,35 @@ def get_groq_api_key() -> str:
     return ""
 
 
+def find_iscc_exe():
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles", "C:\\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+    ]
+    for p in candidates:
+        if p.exists():
+            return str(p)
+    return "ISCC.exe"
+
+
+def create_fallback_logo_image(size: int = 64) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (6, 13, 24, 255))
+    draw = ImageDraw.Draw(img)
+    s = size / 38.0
+    shield = [
+        (19 * s, 3 * s), (34 * s, 10 * s), (30 * s, 27 * s),
+        (19 * s, 36 * s), (8 * s, 27 * s), (4 * s, 10 * s)
+    ]
+    draw.polygon(shield, fill=(8, 27, 46, 255), outline=(0, 229, 255, 255))
+    draw.ellipse((11 * s, 11 * s, 27 * s, 27 * s), outline=(0, 229, 255, 255))
+    cursor = [
+        (15 * s, 13 * s), (25 * s, 20 * s), (20 * s, 21 * s),
+        (22 * s, 27 * s), (19 * s, 28 * s), (17 * s, 22 * s), (14 * s, 24 * s)
+    ]
+    draw.polygon(cursor, fill=(0, 229, 255, 255), outline=(255, 255, 255, 255))
+    return img
+
+
 def get_battery_info():
     try:
         class SYSTEM_POWER_STATUS(ctypes.Structure):
@@ -92,6 +121,7 @@ class JarvisApp(tk.Tk):
         self.recording = False
         self.angle = 0
         self.custom_logo_photo = None
+        self.taskbar_icon_photo = None
 
         self._apply_window_icon()
         self._build_ui()
@@ -106,7 +136,6 @@ class JarvisApp(tk.Tk):
             if ico_path.exists():
                 try:
                     self.iconbitmap(default=str(ico_path))
-                    return
                 except Exception:
                     pass
 
@@ -116,10 +145,19 @@ class JarvisApp(tk.Tk):
                 try:
                     pil_img = Image.open(png_path).resize((36, 36), Image.Resampling.LANCZOS)
                     self.custom_logo_photo = ImageTk.PhotoImage(pil_img)
-                    self.iconphoto(False, self.custom_logo_photo)
+                    self.taskbar_icon_photo = ImageTk.PhotoImage(pil_img.resize((64, 64), Image.Resampling.LANCZOS))
+                    self.iconphoto(True, self.taskbar_icon_photo)
                     return
                 except Exception:
                     pass
+
+        # Built-in fallback icon so the Windows taskbar matches the JARVIS emblem
+        try:
+            fallback_img = create_fallback_logo_image(64)
+            self.taskbar_icon_photo = ImageTk.PhotoImage(fallback_img)
+            self.iconphoto(True, self.taskbar_icon_photo)
+        except Exception:
+            pass
 
     def _load_allowed(self):
         if ALLOWED_FILE.exists():
@@ -151,6 +189,10 @@ class JarvisApp(tk.Tk):
             header, text="UPDATE", bg="#102842", fg=cyan, bd=0, padx=10, pady=4,
             command=self.check_github_update
         ).pack(side="right", padx=8)
+        tk.Button(
+            header, text="BUILD SETUP", bg="#102842", fg="#ffd166", bd=0, padx=10, pady=4,
+            command=self.build_versioned_installer
+        ).pack(side="right", padx=4)
         tk.Button(
             header, text="SCAN APPS", bg="#102842", fg=green, bd=0, padx=10, pady=4,
             command=self.open_app_scanner
@@ -221,7 +263,7 @@ class JarvisApp(tk.Tk):
         self.games_lbl.pack(anchor="w", pady=2)
         for line in [
             f"GITHUB REPO: {GITHUB_REPO}",
-            "ARDUINO IDE: GUI & CLI READY",
+            f"INSTALLER NAME: Jarvis-Setup-v{APP_VERSION}.exe",
             "OS CURSOR: ATTACHED (PyAutoGUI)",
             "FAILSAFE: TOP-LEFT CORNER SLAM"
         ]:
@@ -336,12 +378,7 @@ class JarvisApp(tk.Tk):
             return
         if isinstance(event.widget, tk.Text):
             return
-        if event.widget is self.chat_entry:
-            # Allow typing 'c' when text is already entered; toggle immediately when empty
-            if self.chat_entry.get() == "":
-                self.toggle_chat(False)
-                return "break"
-            return
+        # Always toggle/hide the chat bar on 'C', even when chat_entry has focus or text
         self.toggle_chat()
         return "break"
 
@@ -416,6 +453,35 @@ class JarvisApp(tk.Tk):
         out = CONFIG_DIR / "last_capture.png"
         ImageGrab.grab().save(out)
         self.log(f"Snapshot saved to {out}")
+
+    def build_versioned_installer(self):
+        self.log(f"Building installer for v{APP_VERSION} -> Jarvis-Setup-v{APP_VERSION}.exe ...")
+        threading.Thread(target=self._build_installer_worker, daemon=True).start()
+
+    def _build_installer_worker(self):
+        repo_root = Path(__file__).resolve().parent
+        iss_path = repo_root / "installer.iss"
+        if not iss_path.exists():
+            self.log("installer.iss not found next to jarvis.py.")
+            return
+
+        iscc = find_iscc_exe()
+        out_name = f"Jarvis-Setup-v{APP_VERSION}"
+        cmd = [
+            iscc,
+            f"/DAppVersion={APP_VERSION}",
+            f"/DOutputBaseFilename={out_name}",
+            str(iss_path),
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            if res.returncode == 0:
+                self.log(f"Built {out_name}.exe with version {APP_VERSION}.")
+            else:
+                err = (res.stderr or res.stdout or "ISCC failed").strip().splitlines()[-1]
+                self.log(f"Installer build failed: {err}")
+        except Exception as exc:
+            self.log(f"Installer build error: {exc}")
 
     def open_app_scanner(self):
         self.log("Scanning PC for installed software (games automatically blocked)...")
@@ -592,37 +658,4 @@ class JarvisApp(tk.Tk):
 
     def check_github_update(self):
         self.log(f"Checking github.com/{GITHUB_REPO}/releases/latest ...")
-        threading.Thread(target=self._update_worker, daemon=True).start()
-
-    def _update_worker(self):
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-        req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-Updater"})
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                rel = json.loads(resp.read().decode("utf-8"))
-            latest = rel.get("tag_name", "").lstrip("v")
-            if not latest or latest == APP_VERSION:
-                self.log(f"Already up to date (v{APP_VERSION}).")
-                return
-
-            exe_asset = next(
-                (a for a in rel.get("assets", []) if a.get("name", "").lower().endswith(".exe")),
-                None
-            )
-            if not exe_asset:
-                self.log(f"Release v{latest} has no .exe asset attached (only source archives). Check GitHub Actions.")
-                return
-
-            exe_url = exe_asset.get("browser_download_url")
-            asset_filename = exe_asset.get("name", "JarvisUpdateInstaller.exe")
-            installer_path = CONFIG_DIR / asset_filename
-            urllib.request.urlretrieve(exe_url, installer_path)
-            subprocess.Popen([str(installer_path)], shell=False)
-            self.log(f"Downloaded {asset_filename} (v{latest}) and launched update.")
-        except Exception as exc:
-            self.log(f"Update check failed: {exc}")
-
-
-if __name__ == "__main__":
-    app = JarvisApp()
-    app.mainloop()
+        threading.Thread
