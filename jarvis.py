@@ -95,10 +95,10 @@ class JarvisApp(tk.Tk):
 
         self._apply_window_icon()
         self._build_ui()
-        self.bind("<KeyPress>", self._on_global_key)
+        self.bind_all("<KeyPress>", self._on_global_key)
         self._animate_core()
         self._refresh_battery()
-        self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle hidden chat bar.")
+        self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle chat bar.")
 
     def _apply_window_icon(self):
         for name in ("jarvis.ico", "logo.ico"):
@@ -238,8 +238,11 @@ class JarvisApp(tk.Tk):
         self.chat_frame = tk.Frame(center, bg="#08182b", highlightbackground=cyan, highlightthickness=1, padx=8, pady=6)
         chat_top = tk.Frame(self.chat_frame, bg="#08182b")
         chat_top.pack(fill="x")
-        tk.Label(chat_top, text="JARVIS CORE // [PRESS 'C' TO HIDE]", fg=cyan, bg="#08182b", font=("Consolas", 8, "bold")).pack(side="left")
-        tk.Label(chat_top, text="[ENTER TO SEND]", fg="#7bdff2", bg="#08182b", font=("Consolas", 8)).pack(side="right")
+        tk.Label(chat_top, text="JARVIS CORE // [PRESS 'C' OR ESC TO HIDE]", fg=cyan, bg="#08182b", font=("Consolas", 8, "bold")).pack(side="left")
+        tk.Button(
+            chat_top, text="×", bg="#08182b", fg="#7bdff2", bd=0, padx=4, pady=0,
+            font=("Consolas", 9, "bold"), command=lambda: self.toggle_chat(False)
+        ).pack(side="right")
 
         chat_row = tk.Frame(self.chat_frame, bg="#08182b")
         chat_row.pack(fill="x", pady=(4, 0))
@@ -298,7 +301,7 @@ class JarvisApp(tk.Tk):
         console_card.pack(fill="x", padx=12, pady=(4, 10))
         console_card.pack_propagate(False)
         tk.Label(
-            console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE HIDDEN CHAT BAR",
+            console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE CHAT BAR",
             fg=cyan, bg="#040a14", font=("Consolas", 8, "bold")
         ).pack(anchor="w", padx=8, pady=(4, 0))
         self.console = tk.Text(console_card, bg="#040a14", fg=green, bd=0, font=("Consolas", 9), state="disabled")
@@ -329,10 +332,18 @@ class JarvisApp(tk.Tk):
         self.after(0, _append)
 
     def _on_global_key(self, event):
-        if isinstance(event.widget, (tk.Entry, tk.Text)):
+        if not event.char or event.char.lower() != "c":
             return
-        if event.char and event.char.lower() == "c":
-            self.toggle_chat()
+        if isinstance(event.widget, tk.Text):
+            return
+        if event.widget is self.chat_entry:
+            # Allow typing 'c' when text is already entered; toggle immediately when empty
+            if self.chat_entry.get() == "":
+                self.toggle_chat(False)
+                return "break"
+            return
+        self.toggle_chat()
+        return "break"
 
     def toggle_chat(self, force=None):
         self.chat_visible = (not self.chat_visible) if force is None else force
