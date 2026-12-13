@@ -5,7 +5,7 @@ import mss, pyautogui, requests
 from PIL import Image
 
 APP_VERSION = "1.0.0"
-GITHUB_REPO = "LightningBlade/jarvis"
+GITHUB_REPO = "LightningBlade/Jarvis"
 CONFIG_FILE = os.path.join(os.getenv("APPDATA"), "jarvis_config.json")
 
 pyautogui.FAILSAFE = True  # Move mouse to top-left corner to abort immediately
@@ -13,7 +13,8 @@ pyautogui.PAUSE = 0.4
 
 def check_github_update(log_fn):
     try:
-        r = requests.get(f"https://github.com{GITHUB_REPO}/releases/latest", timeout=5).json()
+        api_url = f"https://github.com{GITHUB_REPO}/releases/latest"
+        r = requests.get(api_url, headers={"Accept": "application/vnd.github+json"}, timeout=5).json()
         latest_tag = r.get("tag_name", "").lstrip("v")
         if latest_tag and latest_tag != APP_VERSION and getattr(sys, "frozen", False):
             for asset in r.get("assets", []):
@@ -51,7 +52,7 @@ Reply ONLY with valid JSON:
                 img.save(buf, format="JPEG", quality=70)
                 b64 = base64.b64encode(buf.getvalue()).decode()
 
-            res = requests.post(
+            response = requests.post(
                 "https://groq.com",
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={
@@ -66,9 +67,15 @@ Reply ONLY with valid JSON:
                     ]
                 },
                 timeout=30
-            ).json()
+            )
+            res = response.json()
+            if "error" in res:
+                log_fn(f"Groq API Error: {res['error'].get('message', 'Unknown error')}")
+                break
 
-            reply = res["choices"][0]["message"]["content"].strip().replace("```json", "").replace("```", "").strip()
+            reply = res["choices"][0]["message"]["content"].strip()
+            if "```" in reply:
+                reply = reply.split("```")[1].replace("json", "", 1).strip()
             cmd = json.loads(reply)
             log_fn(f"Step {step+1}: {cmd.get('reason')}")
 
@@ -76,13 +83,13 @@ Reply ONLY with valid JSON:
             if act == "done":
                 break
             elif act == "click":
-                pyautogui.moveTo(cmd["x"], cmd["y"], duration=0.35)
+                pyautogui.moveTo(int(cmd["x"]), int(cmd["y"]), duration=0.35)
                 pyautogui.click()
             elif act == "double_click":
-                pyautogui.moveTo(cmd["x"], cmd["y"], duration=0.35)
+                pyautogui.moveTo(int(cmd["x"]), int(cmd["y"]), duration=0.35)
                 pyautogui.doubleClick()
             elif act == "type":
-                pyautogui.write(cmd["text"], interval=0.04)
+                pyautogui.write(str(cmd["text"]), interval=0.04)
                 if cmd.get("enter"):
                     pyautogui.press("enter")
             elif act == "hotkey":
@@ -104,7 +111,11 @@ tk.Label(root, text=f"⚡ JARVIS v{APP_VERSION}", fg="#38bdf8", bg="#090d16", fo
 
 saved_key = ""
 if os.path.exists(CONFIG_FILE):
-    saved_key = json.load(open(CONFIG_FILE)).get("api_key", "")
+    try:
+        with open(CONFIG_FILE, "r") as f:
+            saved_key = json.load(f).get("api_key", "")
+    except Exception:
+        pass
 
 key_entry = tk.Entry(root, show="*", bg="#111827", fg="white", insertbackground="white", relief="flat")
 key_entry.insert(0, saved_key)
@@ -137,7 +148,8 @@ def start():
     t = prompt_box.get("1.0", "end").strip()
     if not k or not t:
         return log("Enter Groq API key and command first.")
-    json.dump({"api_key": k}, open(CONFIG_FILE, "w"))
+    with open(CONFIG_FILE, "w") as f:
+        json.dump({"api_key": k}, f)
     run_btn.config(state="disabled")
     log("Executing...")
     threading.Thread(target=run_agent, args=(k, t, log, run_btn), daemon=True).start()
