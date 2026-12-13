@@ -1,162 +1,210 @@
-import os, sys, time, json, base64, io, threading, subprocess
+import base64
+import ctypes
+import io
+import json
+import math
+import os
+import subprocess
+import sys
+import threading
+import urllib.request
+from pathlib import Path
 import tkinter as tk
-from tkinter import scrolledtext
-import mss, pyautogui, requests
-from PIL import Image
+from tkinter import messagebox
 
-APP_VERSION = "1.0.0"
+import pyautogui
+from PIL import ImageGrab
+
+pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
+
 GITHUB_REPO = "LightningBlade/Jarvis"
-CONFIG_FILE = os.path.join(os.getenv("APPDATA"), "jarvis_config.json")
+APP_VERSION = "1.0.1"
 
-pyautogui.FAILSAFE = True  # Move mouse to top-left corner to abort immediately
-pyautogui.PAUSE = 0.4
+BLOCKED_KEYWORDS = [
+    "steam", "epicgames", "riot", "battlenet", "ubisoft", "ea desktop",
+    "roblox", "minecraft", "valorant", "genshin", "fortnite", "gta",
+    "counter-strike", "dota", "league of legends", "gog galaxy", "playnite"
+]
 
-def check_github_update(log_fn):
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Jarvis"
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+ALLOWED_FILE = CONFIG_DIR / "allowed_apps.json"
+
+
+def is_game_app(name: str, exe_path: str = "") -> bool:
+    haystack = f"{name} {exe_path}".lower()
+    return any(k in haystack for k in BLOCKED_KEYWORDS)
+
+
+def get_battery_info():
     try:
-        api_url = f"https://github.com{GITHUB_REPO}/releases/latest"
-        r = requests.get(api_url, headers={"Accept": "application/vnd.github+json"}, timeout=5).json()
-        latest_tag = r.get("tag_name", "").lstrip("v")
-        if latest_tag and latest_tag != APP_VERSION and getattr(sys, "frozen", False):
-            for asset in r.get("assets", []):
-                if asset["name"] == "Jarvis.exe":
-                    log_fn(f"Updating Jarvis to v{latest_tag} from GitHub...")
-                    new_exe = sys.executable + ".new"
-                    with open(new_exe, "wb") as f:
-                        f.write(requests.get(asset["browser_download_url"], timeout=30).content)
-                    bat = os.path.join(os.getenv("TEMP"), "update_jarvis.bat")
-                    with open(bat, "w") as f:
-                        f.write(f'@echo off\ntimeout /t 2 >nul\nmove /y "{new_exe}" "{sys.executable}"\nstart "" "{sys.executable}"\n')
-                    subprocess.Popen(["cmd", "/c", bat], creationflags=subprocess.CREATE_NO_WINDOW)
-                    os._exit(0)
-        log_fn(f"Jarvis v{APP_VERSION} is up to date.")
-    except Exception:
-        log_fn(f"Jarvis v{APP_VERSION} ready.")
-
-def run_agent(api_key, task, log_fn, btn):
-    screen_w, screen_h = pyautogui.size()
-    sys_prompt = f"""You control a Windows PC ({screen_w}x{screen_h}). Look at the screenshot and perform the user's task step by step.
-Reply ONLY with valid JSON:
-{{"action": "click", "x": 500, "y": 300, "reason": "clicking Tools menu"}}
-{{"action": "double_click", "x": 500, "y": 300, "reason": "opening Arduino IDE"}}
-{{"action": "type", "text": "hello", "enter": true, "reason": "typing command"}}
-{{"action": "hotkey", "keys": ["ctrl", "u"], "reason": "uploading sketch"}}
-{{"action": "done", "reason": "task finished"}}"""
-
-    try:
-        for step in range(15):
-            with mss.mss() as sct:
-                shot = sct.grab(sct.monitors[1])
-                img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-                img.thumbnail((1280, 720))
-                buf = io.BytesIO()
-                img.save(buf, format="JPEG", quality=70)
-                b64 = base64.b64encode(buf.getvalue()).decode()
-
-            response = requests.post(
-                "https://groq.com",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": "qwen/qwen3.8-27b",
-                    "temperature": 0.1,
-                    "messages": [
-                        {"role": "system", "content": sys_prompt},
-                        {"role": "user", "content": [
-                            {"type": "text", "text": f"Task: {task} (Step {step+1})"},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
-                        ]}
-                    ]
-                },
-                timeout=30
-            )
-            res = response.json()
-            if "error" in res:
-                log_fn(f"Groq API Error: {res['error'].get('message', 'Unknown error')}")
-                break
-
-            reply = res["choices"][0]["message"]["content"].strip()
-            if "```" in reply:
-                reply = reply.split("```")[1].replace("json", "", 1).strip()
-            cmd = json.loads(reply)
-            log_fn(f"Step {step+1}: {cmd.get('reason')}")
-
-            act = cmd["action"]
-            if act == "done":
-                break
-            elif act == "click":
-                pyautogui.moveTo(int(cmd["x"]), int(cmd["y"]), duration=0.35)
-                pyautogui.click()
-            elif act == "double_click":
-                pyautogui.moveTo(int(cmd["x"]), int(cmd["y"]), duration=0.35)
-                pyautogui.doubleClick()
-            elif act == "type":
-                pyautogui.write(str(cmd["text"]), interval=0.04)
-                if cmd.get("enter"):
-                    pyautogui.press("enter")
-            elif act == "hotkey":
-                pyautogui.hotkey(*cmd["keys"])
-            time.sleep(1.0)
-    except Exception as e:
-        log_fn(f"Error: {e}")
-    finally:
-        btn.config(state="normal")
-
-# --- Native Windows GUI (Edit colors/buttons here on GitHub to update your app!) ---
-root = tk.Tk()
-root.title(f"JARVIS v{APP_VERSION}")
-root.geometry("360x360")
-root.configure(bg="#090d16")
-root.attributes("-topmost", True)
-
-tk.Label(root, text=f"⚡ JARVIS v{APP_VERSION}", fg="#38bdf8", bg="#090d16", font=("Segoe UI", 12, "bold")).pack(pady=(8, 4))
-
-saved_key = ""
-if os.path.exists(CONFIG_FILE):
-    try:
-        with open(CONFIG_FILE, "r") as f:
-            saved_key = json.load(f).get("api_key", "")
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [
+                ("ACLineStatus", ctypes.c_byte),
+                ("BatteryFlag", ctypes.c_byte),
+                ("BatteryLifePercent", ctypes.c_byte),
+                ("SystemStatusFlag", ctypes.c_byte),
+                ("BatteryLifeTime", ctypes.c_ulong),
+                ("BatteryFullLifeTime", ctypes.c_ulong),
+            ]
+        status = SYSTEM_POWER_STATUS()
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            pct = status.BatteryLifePercent
+            ac = status.ACLineStatus == 1
+            if pct <= 100:
+                return pct, ("CHARGING / AC CONNECTED" if ac else "ON BATTERY POWER")
     except Exception:
         pass
+    return 100, "AC / DESKTOP POWER"
 
-key_entry = tk.Entry(root, show="*", bg="#111827", fg="white", insertbackground="white", relief="flat")
-key_entry.insert(0, saved_key)
-key_entry.pack(fill="x", padx=12, pady=4)
 
-btn_frame = tk.Frame(root, bg="#090d16")
-btn_frame.pack(fill="x", padx=12, pady=4)
+class JarvisApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("JARVIS // OS-1 VISUAL AGENT")
+        self.geometry("1160x700")
+        self.configure(bg="#060d18")
+        self.resizable(True, True)
 
-prompt_box = tk.Text(root, height=3, bg="#111827", fg="white", insertbackground="white", relief="flat", font=("Segoe UI", 9))
-prompt_box.pack(fill="x", padx=12, pady=4)
+        self.allowed_apps = self._load_allowed()
+        self.blocked_count = 0
+        self.chat_visible = False
+        self.recording = False
+        self.angle = 0
 
-def set_task(t):
-    prompt_box.delete("1.0", "end")
-    prompt_box.insert("1.0", t)
+        self._build_ui()
+        self.bind("<KeyPress>", self._on_global_key)
+        self._animate_core()
+        self._refresh_battery()
+        self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle hidden chat bar.")
 
-tk.Button(btn_frame, text="🔌 Arduino Upload", bg="#1e293b", fg="white", relief="flat",
-          command=lambda: set_task("Open Arduino IDE, select Tools > Board > Arduino Uno, and click Upload")).pack(side="left", expand=True, fill="x", padx=(0, 3))
-tk.Button(btn_frame, text="🐙 Open GitHub", bg="#1e293b", fg="white", relief="flat",
-          command=lambda: set_task("Open browser, go to https://github.com, and open my repositories")).pack(side="left", expand=True, fill="x", padx=(3, 0))
+    def _load_allowed(self):
+        if ALLOWED_FILE.exists():
+            try:
+                return json.loads(ALLOWED_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                return []
+        return []
 
-log_box = scrolledtext.ScrolledText(root, height=7, bg="#030712", fg="#38bdf8", font=("Consolas", 8), relief="flat")
-log_box.pack(fill="both", expand=True, padx=12, pady=6)
+    def _build_ui(self):
+        bg = "#060d18"
+        panel_bg = "#0b1728"
+        cyan = "#00e5ff"
+        amber = "#ffaa00"
+        green = "#2ef29d"
 
-def log(msg):
-    log_box.insert("end", f"> {msg}\n")
-    log_box.see("end")
+        # Top Header
+        header = tk.Frame(self, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, height=54)
+        header.pack(fill="x", padx=12, pady=(10, 6))
+        header.pack_propagate(False)
 
-def start():
-    k = key_entry.get().strip()
-    t = prompt_box.get("1.0", "end").strip()
-    if not k or not t:
-        return log("Enter Groq API key and command first.")
-    with open(CONFIG_FILE, "w") as f:
-        json.dump({"api_key": k}, f)
-    run_btn.config(state="disabled")
-    log("Executing...")
-    threading.Thread(target=run_agent, args=(k, t, log, run_btn), daemon=True).start()
+        tk.Label(header, text="JARVIS", fg=cyan, bg=panel_bg, font=("Segoe UI", 18, "bold")).pack(side="left", padx=(14, 6))
+        tk.Label(header, text="// OS-1 VISUAL AGENT", fg="#8ecae6", bg=panel_bg, font=("Segoe UI", 10, "bold")).pack(side="left")
 
-run_btn = tk.Button(root, text="▶ Activate Jarvis", bg="#0284c7", fg="white", font=("Segoe UI", 10, "bold"), relief="flat", command=start)
-run_btn.pack(fill="x", padx=12, pady=(0, 10))
+        tk.Button(header, text="UPDATE", bg="#102842", fg=cyan, bd=0, padx=10, pady=4,
+                  command=self.check_github_update).pack(side="right", padx=8)
+        tk.Button(header, text="SCAN APPS", bg="#102842", fg=green, bd=0, padx=10, pady=4,
+                  command=self.open_app_scanner).pack(side="right", padx=4)
+        tk.Label(header, text=f"v{APP_VERSION}  |  CLOUD: GROQ-VISION", fg="#7bdff2", bg=panel_bg,
+                 font=("Consolas", 9)).pack(side="right", padx=12)
 
-log("Slam mouse to top-left corner to emergency stop.")
-threading.Thread(target=check_github_update, args=(log,), daemon=True).start()
-root.mainloop()
+        # Main 3-Column Body
+        body = tk.Frame(self, bg=bg)
+        body.pack(fill="both", expand=True, padx=12, pady=4)
+        body.grid_columnconfigure(0, weight=1, minsize=290)
+        body.grid_columnconfigure(1, weight=2, minsize=460)
+        body.grid_columnconfigure(2, weight=1, minsize=290)
+        body.grid_rowconfigure(0, weight=1)
+
+        # LEFT COLUMN
+        left = tk.Frame(body, bg=bg)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+
+        # Battery Power Card
+        bat_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
+        bat_card.pack(fill="x", pady=(0, 8))
+        tk.Label(bat_card, text="CONTROL & SYSTEM STATUS", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        self.bat_pct_lbl = tk.Label(bat_card, text="98% POWER", fg="#ffffff", bg=panel_bg, font=("Segoe UI", 15, "bold"))
+        self.bat_pct_lbl.pack(anchor="w", pady=(4, 0))
+        self.bat_status_lbl = tk.Label(bat_card, text="STATUS: CHECKING...", fg=green, bg=panel_bg, font=("Consolas", 8))
+        self.bat_status_lbl.pack(anchor="w")
+        self.bat_bar = tk.Canvas(bat_card, height=12, bg="#050b14", highlightthickness=1, highlightbackground="#1c567a")
+        self.bat_bar.pack(fill="x", pady=(6, 2))
+
+        # Screen & Macro Recorder Card
+        rec_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
+        rec_card.pack(fill="x", pady=(0, 8))
+        tk.Label(rec_card, text="SCREEN & MACRO RECORDER", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        self.rec_state_lbl = tk.Label(rec_card, text="STATUS: STANDBY / IDLE", fg=amber, bg=panel_bg, font=("Consolas", 8))
+        self.rec_state_lbl.pack(anchor="w", pady=(2, 6))
+        rec_btns = tk.Frame(rec_card, bg=panel_bg)
+        rec_btns.pack(fill="x")
+        tk.Button(rec_btns, text="● REC", bg="#4a121b", fg="#ff6b7a", bd=0, padx=10, pady=4,
+                  command=self._start_rec).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        tk.Button(rec_btns, text="■ STOP", bg="#132942", fg="#dceeff", bd=0, padx=10, pady=4,
+                  command=self._stop_rec).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(rec_btns, text="SAVE", bg="#132942", fg=cyan, bd=0, padx=10, pady=4,
+                  command=self._save_rec).pack(side="left", expand=True, fill="x", padx=(4, 0))
+
+        # Active Connections & App Guard Card
+        conn_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
+        conn_card.pack(fill="both", expand=True)
+        tk.Label(conn_card, text="ACTIVE CONNECTIONS & APP GUARD", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+
+        self.apps_lbl = tk.Label(conn_card, text=f"ALL PC APPS: {len(self.allowed_apps)} AUTHORIZED", fg=green, bg=panel_bg, font=("Consolas", 8))
+        self.apps_lbl.pack(anchor="w", pady=2)
+        self.games_lbl = tk.Label(conn_card, text="GAME GUARD: ACTIVE (ALL GAMES BLOCKED)", fg=amber, bg=panel_bg, font=("Consolas", 8))
+        self.games_lbl.pack(anchor="w", pady=2)
+        for line in [
+            "GITHUB REPO: LightningBlade/Jarvis",
+            "ARDUINO IDE: GUI & CLI READY",
+            "OS CURSOR: ATTACHED (PyAutoGUI)",
+            "FAILSAFE: TOP-LEFT CORNER SLAM"
+        ]:
+            tk.Label(conn_card, text=line, fg="#9ad4eb", bg=panel_bg, font=("Consolas", 8)).pack(anchor="w", pady=2)
+
+        # CENTER COLUMN (Arc Reactor HUD + Hidden Lower-Center Chat Bar)
+        center = tk.Frame(body, bg=bg)
+        center.grid(row=0, column=1, sticky="nsew", padx=4)
+
+        self.hud_canvas = tk.Canvas(center, bg=bg, highlightthickness=0)
+        self.hud_canvas.pack(fill="both", expand=True)
+
+        # Hidden Chat Bar placed in lower-center area (toggled by pressing 'C')
+        self.chat_frame = tk.Frame(center, bg="#08182b", highlightbackground=cyan, highlightthickness=1, padx=8, pady=6)
+        chat_top = tk.Frame(self.chat_frame, bg="#08182b")
+        chat_top.pack(fill="x")
+        tk.Label(chat_top, text="JARVIS CORE // [PRESS 'C' TO HIDE]", fg=cyan, bg="#08182b", font=("Consolas", 8, "bold")).pack(side="left")
+        tk.Label(chat_top, text="[ENTER TO SEND]", fg="#7bdff2", bg="#08182b", font=("Consolas", 8)).pack(side="right")
+
+        chat_row = tk.Frame(self.chat_frame, bg="#08182b")
+        chat_row.pack(fill="x", pady=(4, 0))
+        self.chat_entry = tk.Entry(chat_row, bg="#040c17", fg="#ffffff", insertbackground=cyan,
+                                   bd=1, relief="solid", font=("Segoe UI", 10))
+        self.chat_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.chat_entry.bind("<Return>", lambda _e: self._submit_chat())
+        self.chat_entry.bind("<Escape>", lambda _e: self.toggle_chat(False))
+        tk.Button(chat_row, text="SEND", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=4,
+                  font=("Segoe UI", 9, "bold"), command=self._submit_chat).pack(side="left", padx=(6, 0))
+
+        # RIGHT COLUMN
+        right = tk.Frame(body, bg=bg)
+        right.grid(row=0, column=2, sticky="nsew", padx=(6, 0))
+
+        dir_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
+        dir_card.pack(fill="x", pady=(0, 8))
+        tk.Label(dir_card, text="DIRECTIVE INPUT", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        self.dir_text = tk.Text(dir_card, height=5, bg="#050c17", fg="#e6f7ff", insertbackground=cyan,
+                                bd=1, relief="solid", font=("Segoe UI", 9), wrap="word")
+        self.dir_text.pack(fill="x", pady=(6, 6))
+        tk.Button(dir_card, text="EXECUTE DIRECTIVE", bg="#0088b8", fg="#ffffff", bd=0, pady=6,
+                  font=("Segoe UI", 9, "bold"), command=self._submit_directive_box).pack(fill="x")
+
+        macro_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
+        macro_card.pack(fill="both", expand=True)
+        tk.Label(macro_card, text="QUICK MACROS / SHORTCUTS", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+
+        macros = [
+            ("⚡ OPEN ARDUINO IDE & SELECT UNO", "Open Arduino IDE, click Tools, select Board, and choose Arduino Uno"),
+            ("📂 OPEN GITHUB REPO IN BROWSER", "Open browser and navigate to github.com/LightningBlade/Jarvis"),
+            ("🔌 SCAN ARDUINO SERIAL PORTS", "Open Arduino IDE and check Tools > Port for connected boards
