@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import urllib.request
+import winreg
 from pathlib import Path
 import tkinter as tk
 
@@ -17,7 +18,7 @@ from PIL import Image, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 BLOCKED_KEYWORDS = [
     "steam", "epicgames", "riot", "battlenet", "ubisoft", "ea desktop",
@@ -38,6 +39,21 @@ def resource_path(relative: str) -> Path:
 def is_game_app(name: str, exe_path: str = "") -> bool:
     haystack = f"{name} {exe_path}".lower()
     return any(k in haystack for k in BLOCKED_KEYWORDS)
+
+
+def get_groq_api_key() -> str:
+    env_val = os.environ.get("GROQ_API_KEY", "").strip()
+    if env_val:
+        return env_val
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as key:
+            reg_val, _ = winreg.QueryValueEx(key, "GROQ_API_KEY")
+            if isinstance(reg_val, str) and reg_val.strip():
+                os.environ["GROQ_API_KEY"] = reg_val.strip()
+                return reg_val.strip()
+    except OSError:
+        pass
+    return ""
 
 
 def get_battery_info():
@@ -496,9 +512,9 @@ class JarvisApp(tk.Tk):
         threading.Thread(target=self._run_groq_vision, args=(directive,), daemon=True).start()
 
     def _run_groq_vision(self, directive: str):
-        api_key = os.environ.get("GROQ_API_KEY", "").strip()
+        api_key = get_groq_api_key()
         if not api_key:
-            self.log('Missing GROQ_API_KEY. Run in PowerShell: setx GROQ_API_KEY "your_key"')
+            self.log('Missing GROQ_API_KEY. Run in PowerShell: setx GROQ_API_KEY "your_key" and restart JARVIS.')
             return
 
         shot = ImageGrab.grab()
@@ -578,18 +594,20 @@ class JarvisApp(tk.Tk):
                 self.log(f"Already up to date (v{APP_VERSION}).")
                 return
 
-            exe_url = next(
-                (a.get("browser_download_url") for a in rel.get("assets", []) if a.get("name", "").lower().endswith(".exe")),
+            exe_asset = next(
+                (a for a in rel.get("assets", []) if a.get("name", "").lower().endswith(".exe")),
                 None
             )
-            if not exe_url:
-                self.log(f"Release v{latest} found on GitHub, no .exe installer attached.")
+            if not exe_asset:
+                self.log(f"Release v{latest} has no .exe asset attached (only source archives). Check GitHub Actions.")
                 return
 
-            installer_path = CONFIG_DIR / "JarvisUpdateInstaller.exe"
+            exe_url = exe_asset.get("browser_download_url")
+            asset_filename = exe_asset.get("name", "JarvisUpdateInstaller.exe")
+            installer_path = CONFIG_DIR / asset_filename
             urllib.request.urlretrieve(exe_url, installer_path)
             subprocess.Popen([str(installer_path)], shell=False)
-            self.log(f"Downloaded v{latest} installer and launched update.")
+            self.log(f"Downloaded {asset_filename} (v{latest}) and launched update.")
         except Exception as exc:
             self.log(f"Update check failed: {exc}")
 
