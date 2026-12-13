@@ -10,10 +10,9 @@ import threading
 import urllib.request
 from pathlib import Path
 import tkinter as tk
-from tkinter import messagebox
 
 import pyautogui
-from PIL import ImageGrab
+from PIL import Image, ImageGrab, ImageTk
 
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
@@ -29,6 +28,11 @@ BLOCKED_KEYWORDS = [
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Jarvis"
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_FILE = CONFIG_DIR / "allowed_apps.json"
+
+
+def resource_path(relative: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative
 
 
 def is_game_app(name: str, exe_path: str = "") -> bool:
@@ -61,7 +65,7 @@ def get_battery_info():
 class JarvisApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("JARVIS // OS-1 VISUAL AGENT")
+        self.title("JARVIS")
         self.geometry("1160x700")
         self.configure(bg="#060d18")
         self.resizable(True, True)
@@ -71,12 +75,35 @@ class JarvisApp(tk.Tk):
         self.chat_visible = False
         self.recording = False
         self.angle = 0
+        self.custom_logo_photo = None
 
+        self._apply_window_icon()
         self._build_ui()
         self.bind("<KeyPress>", self._on_global_key)
         self._animate_core()
         self._refresh_battery()
         self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle hidden chat bar.")
+
+    def _apply_window_icon(self):
+        for name in ("jarvis.ico", "logo.ico"):
+            ico_path = resource_path(name)
+            if ico_path.exists():
+                try:
+                    self.iconbitmap(default=str(ico_path))
+                    return
+                except Exception:
+                    pass
+
+        for name in ("jarvis.png", "logo.png"):
+            png_path = resource_path(name)
+            if png_path.exists():
+                try:
+                    pil_img = Image.open(png_path).resize((36, 36), Image.Resampling.LANCZOS)
+                    self.custom_logo_photo = ImageTk.PhotoImage(pil_img)
+                    self.iconphoto(False, self.custom_logo_photo)
+                    return
+                except Exception:
+                    pass
 
     def _load_allowed(self):
         if ALLOWED_FILE.exists():
@@ -98,15 +125,24 @@ class JarvisApp(tk.Tk):
         header.pack(fill="x", padx=12, pady=(10, 6))
         header.pack_propagate(False)
 
-        tk.Label(header, text="JARVIS", fg=cyan, bg=panel_bg, font=("Segoe UI", 18, "bold")).pack(side="left", padx=(14, 6))
-        tk.Label(header, text="// OS-1 VISUAL AGENT", fg="#8ecae6", bg=panel_bg, font=("Segoe UI", 10, "bold")).pack(side="left")
+        self.logo_badge = tk.Canvas(header, width=38, height=38, bg=panel_bg, highlightthickness=0)
+        self.logo_badge.pack(side="left", padx=(12, 4))
+        self._draw_header_logo()
 
-        tk.Button(header, text="UPDATE", bg="#102842", fg=cyan, bd=0, padx=10, pady=4,
-                  command=self.check_github_update).pack(side="right", padx=8)
-        tk.Button(header, text="SCAN APPS", bg="#102842", fg=green, bd=0, padx=10, pady=4,
-                  command=self.open_app_scanner).pack(side="right", padx=4)
-        tk.Label(header, text=f"v{APP_VERSION}  |  CLOUD: GROQ-VISION", fg="#7bdff2", bg=panel_bg,
-                 font=("Consolas", 9)).pack(side="right", padx=12)
+        tk.Label(header, text="JARVIS", fg=cyan, bg=panel_bg, font=("Segoe UI", 18, "bold")).pack(side="left", padx=(2, 10))
+
+        tk.Button(
+            header, text="UPDATE", bg="#102842", fg=cyan, bd=0, padx=10, pady=4,
+            command=self.check_github_update
+        ).pack(side="right", padx=8)
+        tk.Button(
+            header, text="SCAN APPS", bg="#102842", fg=green, bd=0, padx=10, pady=4,
+            command=self.open_app_scanner
+        ).pack(side="right", padx=4)
+        tk.Label(
+            header, text=f"v{APP_VERSION}  |  CLOUD: GROQ-VISION", fg="#7bdff2", bg=panel_bg,
+            font=("Consolas", 9)
+        ).pack(side="right", padx=12)
 
         # Main 3-Column Body
         body = tk.Frame(self, bg=bg)
@@ -139,31 +175,43 @@ class JarvisApp(tk.Tk):
         self.rec_state_lbl.pack(anchor="w", pady=(2, 6))
         rec_btns = tk.Frame(rec_card, bg=panel_bg)
         rec_btns.pack(fill="x")
-        tk.Button(rec_btns, text="● REC", bg="#4a121b", fg="#ff6b7a", bd=0, padx=10, pady=4,
-                  command=self._start_rec).pack(side="left", expand=True, fill="x", padx=(0, 4))
-        tk.Button(rec_btns, text="■ STOP", bg="#132942", fg="#dceeff", bd=0, padx=10, pady=4,
-                  command=self._stop_rec).pack(side="left", expand=True, fill="x", padx=2)
-        tk.Button(rec_btns, text="SAVE", bg="#132942", fg=cyan, bd=0, padx=10, pady=4,
-                  command=self._save_rec).pack(side="left", expand=True, fill="x", padx=(4, 0))
+        tk.Button(
+            rec_btns, text="● REC", bg="#4a121b", fg="#ff6b7a", bd=0, padx=10, pady=4,
+            command=self._start_rec
+        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
+        tk.Button(
+            rec_btns, text="■ STOP", bg="#132942", fg="#dceeff", bd=0, padx=10, pady=4,
+            command=self._stop_rec
+        ).pack(side="left", expand=True, fill="x", padx=2)
+        tk.Button(
+            rec_btns, text="SAVE", bg="#132942", fg=cyan, bd=0, padx=10, pady=4,
+            command=self._save_rec
+        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
 
         # Active Connections & App Guard Card
         conn_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
         conn_card.pack(fill="both", expand=True)
         tk.Label(conn_card, text="ACTIVE CONNECTIONS & APP GUARD", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
 
-        self.apps_lbl = tk.Label(conn_card, text=f"ALL PC APPS: {len(self.allowed_apps)} AUTHORIZED", fg=green, bg=panel_bg, font=("Consolas", 8))
+        self.apps_lbl = tk.Label(
+            conn_card, text=f"ALL PC APPS: {len(self.allowed_apps)} AUTHORIZED",
+            fg=green, bg=panel_bg, font=("Consolas", 8)
+        )
         self.apps_lbl.pack(anchor="w", pady=2)
-        self.games_lbl = tk.Label(conn_card, text="GAME GUARD: ACTIVE (ALL GAMES BLOCKED)", fg=amber, bg=panel_bg, font=("Consolas", 8))
+        self.games_lbl = tk.Label(
+            conn_card, text="GAME GUARD: ACTIVE (ALL GAMES BLOCKED)",
+            fg=amber, bg=panel_bg, font=("Consolas", 8)
+        )
         self.games_lbl.pack(anchor="w", pady=2)
         for line in [
-            "GITHUB REPO: LightningBlade/Jarvis",
+            f"GITHUB REPO: {GITHUB_REPO}",
             "ARDUINO IDE: GUI & CLI READY",
             "OS CURSOR: ATTACHED (PyAutoGUI)",
             "FAILSAFE: TOP-LEFT CORNER SLAM"
         ]:
             tk.Label(conn_card, text=line, fg="#9ad4eb", bg=panel_bg, font=("Consolas", 8)).pack(anchor="w", pady=2)
 
-        # CENTER COLUMN (Arc Reactor HUD + Hidden Lower-Center Chat Bar)
+        # CENTER COLUMN (JARVIS Logo Ring + Hidden Lower-Center Chat Bar)
         center = tk.Frame(body, bg=bg)
         center.grid(row=0, column=1, sticky="nsew", padx=4)
 
@@ -179,13 +227,17 @@ class JarvisApp(tk.Tk):
 
         chat_row = tk.Frame(self.chat_frame, bg="#08182b")
         chat_row.pack(fill="x", pady=(4, 0))
-        self.chat_entry = tk.Entry(chat_row, bg="#040c17", fg="#ffffff", insertbackground=cyan,
-                                   bd=1, relief="solid", font=("Segoe UI", 10))
+        self.chat_entry = tk.Entry(
+            chat_row, bg="#040c17", fg="#ffffff", insertbackground=cyan,
+            bd=1, relief="solid", font=("Segoe UI", 10)
+        )
         self.chat_entry.pack(side="left", fill="x", expand=True, ipady=4)
         self.chat_entry.bind("<Return>", lambda _e: self._submit_chat())
         self.chat_entry.bind("<Escape>", lambda _e: self.toggle_chat(False))
-        tk.Button(chat_row, text="SEND", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=4,
-                  font=("Segoe UI", 9, "bold"), command=self._submit_chat).pack(side="left", padx=(6, 0))
+        tk.Button(
+            chat_row, text="SEND", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=4,
+            font=("Segoe UI", 9, "bold"), command=self._submit_chat
+        ).pack(side="left", padx=(6, 0))
 
         # RIGHT COLUMN
         right = tk.Frame(body, bg=bg)
@@ -194,11 +246,15 @@ class JarvisApp(tk.Tk):
         dir_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
         dir_card.pack(fill="x", pady=(0, 8))
         tk.Label(dir_card, text="DIRECTIVE INPUT", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        self.dir_text = tk.Text(dir_card, height=5, bg="#050c17", fg="#e6f7ff", insertbackground=cyan,
-                                bd=1, relief="solid", font=("Segoe UI", 9), wrap="word")
+        self.dir_text = tk.Text(
+            dir_card, height=5, bg="#050c17", fg="#e6f7ff", insertbackground=cyan,
+            bd=1, relief="solid", font=("Segoe UI", 9), wrap="word"
+        )
         self.dir_text.pack(fill="x", pady=(6, 6))
-        tk.Button(dir_card, text="EXECUTE DIRECTIVE", bg="#0088b8", fg="#ffffff", bd=0, pady=6,
-                  font=("Segoe UI", 9, "bold"), command=self._submit_directive_box).pack(fill="x")
+        tk.Button(
+            dir_card, text="EXECUTE DIRECTIVE", bg="#0088b8", fg="#ffffff", bd=0, pady=6,
+            font=("Segoe UI", 9, "bold"), command=self._submit_directive_box
+        ).pack(fill="x")
 
         macro_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
         macro_card.pack(fill="both", expand=True)
@@ -206,25 +262,47 @@ class JarvisApp(tk.Tk):
 
         macros = [
             ("⚡ OPEN ARDUINO IDE & SELECT UNO", "Open Arduino IDE, click Tools, select Board, and choose Arduino Uno"),
-            ("📂 OPEN GITHUB REPO IN BROWSER", "Open browser and navigate to github.com/LightningBlade/Jarvis"),
+            ("📂 OPEN GITHUB REPO IN BROWSER", f"Open browser and navigate to github.com/{GITHUB_REPO}"),
             ("🔌 SCAN ARDUINO SERIAL PORTS", "Open Arduino IDE and check Tools > Port for connected boards"),
         ]
         for label, cmd in macros:
-            tk.Button(macro_card, text=label, anchor="w", bg="#10243d", fg="#dff6ff", bd=0, padx=8, pady=7,
-                      font=("Segoe UI", 8, "bold"), command=lambda c=cmd: self.execute_command(c)).pack(fill="x", pady=3)
+            tk.Button(
+                macro_card, text=label, anchor="w", bg="#10243d", fg="#dff6ff", bd=0, padx=8, pady=7,
+                font=("Segoe UI", 8, "bold"), command=lambda c=cmd: self.execute_command(c)
+            ).pack(fill="x", pady=3)
 
-        tk.Button(macro_card, text="🛑 EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d111a", fg="#ff7a88",
-                  bd=0, padx=8, pady=7, font=("Segoe UI", 8, "bold"),
-                  command=lambda: self.log("Emergency stop armed. Slam mouse top-left to halt.")).pack(fill="x", pady=(8, 0))
+        tk.Button(
+            macro_card, text="🛑 EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d111a", fg="#ff7a88",
+            bd=0, padx=8, pady=7, font=("Segoe UI", 8, "bold"),
+            command=lambda: self.log("Emergency stop armed. Slam mouse top-left to halt.")
+        ).pack(fill="x", pady=(8, 0))
 
         # BOTTOM CONSOLE TELEMETRY
         console_card = tk.Frame(self, bg="#040a14", highlightbackground="#164666", highlightthickness=1, height=130)
         console_card.pack(fill="x", padx=12, pady=(4, 10))
         console_card.pack_propagate(False)
-        tk.Label(console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE HIDDEN CHAT BAR",
-                 fg=cyan, bg="#040a14", font=("Consolas", 8, "bold")).pack(anchor="w", padx=8, pady=(4, 0))
+        tk.Label(
+            console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE HIDDEN CHAT BAR",
+            fg=cyan, bg="#040a14", font=("Consolas", 8, "bold")
+        ).pack(anchor="w", padx=8, pady=(4, 0))
         self.console = tk.Text(console_card, bg="#040a14", fg=green, bd=0, font=("Consolas", 9), state="disabled")
         self.console.pack(fill="both", expand=True, padx=8, pady=(2, 6))
+
+    def _draw_header_logo(self):
+        c = self.logo_badge
+        c.delete("all")
+        if self.custom_logo_photo is not None:
+            c.create_image(19, 19, image=self.custom_logo_photo)
+            return
+        c.create_polygon(
+            19, 3, 34, 10, 30, 27, 19, 36, 8, 27, 4, 10,
+            outline="#00e5ff", fill="#081b2e", width=2
+        )
+        c.create_oval(11, 11, 27, 27, outline="#00e5ff", width=1)
+        c.create_polygon(
+            15, 13, 25, 20, 20, 21, 22, 27, 19, 28, 17, 22, 14, 24,
+            fill="#00e5ff", outline="#ffffff", width=1
+        )
 
     def log(self, msg: str):
         def _append():
@@ -243,7 +321,6 @@ class JarvisApp(tk.Tk):
     def toggle_chat(self, force=None):
         self.chat_visible = (not self.chat_visible) if force is None else force
         if self.chat_visible:
-            # Lower-center position matching your circled area
             self.chat_frame.place(relx=0.5, rely=0.88, anchor="center", relwidth=0.90)
             self.chat_entry.focus_set()
         else:
@@ -268,8 +345,22 @@ class JarvisApp(tk.Tk):
             y2 = cy + (r_outer - 2) * math.sin(ang)
             c.create_line(x1, y1, x2, y2, fill="#00e5ff", width=2)
 
-        c.create_text(cx, cy - 8, text="CURSOR LINK ACTIVE", fill="#00e5ff", font=("Consolas", 9, "bold"))
-        c.create_text(cx, cy + 10, text="PRESS 'C' FOR CHAT", fill="#7bdff2", font=("Consolas", 8))
+        if self.custom_logo_photo is not None:
+            c.create_image(cx, cy - 4, image=self.custom_logo_photo)
+        else:
+            c.create_polygon(
+                cx, cy - 36, cx + 28, cy - 22, cx + 22, cy + 14, cx, cy + 34,
+                cx - 22, cy + 14, cx - 28, cy - 22,
+                outline="#00e5ff", fill="#07192c", width=2
+            )
+            c.create_polygon(
+                cx - 7, cy - 14, cx + 12, cy + 2, cx + 2, cy + 4, cx + 6, cy + 16,
+                cx, cy + 18, cx - 4, cy + 6, cx - 10, cy + 10,
+                fill="#00e5ff", outline="#e6fbff", width=1
+            )
+
+        c.create_text(cx, cy + 46, text="JARVIS", fill="#00e5ff", font=("Segoe UI", 10, "bold"))
+        c.create_text(cx, cy + 62, text="PRESS 'C' FOR CHAT", fill="#7bdff2", font=("Consolas", 8))
 
         self.angle = (self.angle + 2) % 360
         self.after(60, self._animate_core)
@@ -339,10 +430,14 @@ class JarvisApp(tk.Tk):
         win.geometry("460x440")
         win.configure(bg="#091526")
 
-        tk.Label(win, text="GRANT ACCESS TO DISCOVERED PC SOFTWARE", fg="#00e5ff", bg="#091526",
-                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
-        tk.Label(win, text=f"Found {len(found_apps)} apps ({blocked_count} games blocked). Select apps JARVIS may control:",
-                 fg="#b8e0f5", bg="#091526", font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(0, 8))
+        tk.Label(
+            win, text="GRANT ACCESS TO DISCOVERED PC SOFTWARE", fg="#00e5ff", bg="#091526",
+            font=("Segoe UI", 10, "bold")
+        ).pack(anchor="w", padx=12, pady=(10, 4))
+        tk.Label(
+            win, text=f"Found {len(found_apps)} apps ({blocked_count} games blocked). Select apps JARVIS may control:",
+            fg="#b8e0f5", bg="#091526", font=("Segoe UI", 9)
+        ).pack(anchor="w", padx=12, pady=(0, 8))
 
         canvas = tk.Canvas(win, bg="#050c17", highlightthickness=1, highlightbackground="#164666")
         scrollbar = tk.Scrollbar(win, orient="vertical", command=canvas.yview)
@@ -358,8 +453,10 @@ class JarvisApp(tk.Tk):
         vars_list = []
         for app in found_apps:
             var = tk.BooleanVar(value=(app["path"].lower() in allowed_paths or not allowed_paths))
-            cb = tk.Checkbutton(list_frame, text=app["name"], variable=var, bg="#050c17", fg="#dff6ff",
-                                selectcolor="#0f2744", activebackground="#050c17", font=("Consolas", 9))
+            cb = tk.Checkbutton(
+                list_frame, text=app["name"], variable=var, bg="#050c17", fg="#dff6ff",
+                selectcolor="#0f2744", activebackground="#050c17", font=("Consolas", 9)
+            )
             cb.pack(anchor="w", padx=6, pady=1)
             vars_list.append((var, app))
 
@@ -373,8 +470,10 @@ class JarvisApp(tk.Tk):
 
         btn_row = tk.Frame(win, bg="#091526")
         btn_row.pack(fill="x", padx=12, pady=10)
-        tk.Button(btn_row, text="GRANT SELECTED ACCESS", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=6,
-                  font=("Segoe UI", 9, "bold"), command=_save).pack(side="right")
+        tk.Button(
+            btn_row, text="GRANT SELECTED ACCESS", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=6,
+            font=("Segoe UI", 9, "bold"), command=_save
+        ).pack(side="right")
 
     def _submit_chat(self):
         cmd = self.chat_entry.get().strip()
