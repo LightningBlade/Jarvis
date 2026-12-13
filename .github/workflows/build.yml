@@ -29,8 +29,10 @@ jobs:
       - name: Get Version & Publish Release
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'SilentlyContinue'
           $ver = (Select-String -Path jarvis.py -Pattern 'APP_VERSION = "(.*)"').Matches.Groups[1].Value
-          gh release delete "v$ver" --yes --cleanup-tag 2>$null
+          gh release delete "v$ver" --yes --cleanup-tag *>$null
+          $ErrorActionPreference = 'Stop'
           gh release create "v$ver" dist\Jarvis.exe Output\Jarvis-Setup.exe --title "Jarvis v$ver" --notes "Latest Jarvis build"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
