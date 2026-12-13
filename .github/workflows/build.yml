@@ -1,0 +1,35 @@
+name: Build Jarvis Windows Installer
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build Jarvis.exe
+        run: |
+          pip install mss pyautogui requests pillow pyinstaller
+          pyinstaller --onefile --noconsole --name Jarvis jarvis.py
+
+      - name: Build Windows Installer (Jarvis-Setup.exe)
+        run: |
+          choco install innosetup -y
+          iscc installer.iss
+
+      - name: Get Version & Publish Release
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path jarvis.py -Pattern 'APP_VERSION = "(.*)"').Matches.Groups[1].Value
+          gh release create "v$ver" dist\Jarvis.exe Output\Jarvis-Setup.exe --title "Jarvis v$ver" --notes "Latest Jarvis build" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
