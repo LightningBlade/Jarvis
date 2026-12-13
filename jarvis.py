@@ -207,4 +207,294 @@ class JarvisApp(tk.Tk):
         macros = [
             ("⚡ OPEN ARDUINO IDE & SELECT UNO", "Open Arduino IDE, click Tools, select Board, and choose Arduino Uno"),
             ("📂 OPEN GITHUB REPO IN BROWSER", "Open browser and navigate to github.com/LightningBlade/Jarvis"),
-            ("🔌 SCAN ARDUINO SERIAL PORTS", "Open Arduino IDE and check Tools > Port for connected boards
+            ("🔌 SCAN ARDUINO SERIAL PORTS", "Open Arduino IDE and check Tools > Port for connected boards"),
+        ]
+        for label, cmd in macros:
+            tk.Button(macro_card, text=label, anchor="w", bg="#10243d", fg="#dff6ff", bd=0, padx=8, pady=7,
+                      font=("Segoe UI", 8, "bold"), command=lambda c=cmd: self.execute_command(c)).pack(fill="x", pady=3)
+
+        tk.Button(macro_card, text="🛑 EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d111a", fg="#ff7a88",
+                  bd=0, padx=8, pady=7, font=("Segoe UI", 8, "bold"),
+                  command=lambda: self.log("Emergency stop armed. Slam mouse top-left to halt.")).pack(fill="x", pady=(8, 0))
+
+        # BOTTOM CONSOLE TELEMETRY
+        console_card = tk.Frame(self, bg="#040a14", highlightbackground="#164666", highlightthickness=1, height=130)
+        console_card.pack(fill="x", padx=12, pady=(4, 10))
+        console_card.pack_propagate(False)
+        tk.Label(console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE HIDDEN CHAT BAR",
+                 fg=cyan, bg="#040a14", font=("Consolas", 8, "bold")).pack(anchor="w", padx=8, pady=(4, 0))
+        self.console = tk.Text(console_card, bg="#040a14", fg=green, bd=0, font=("Consolas", 9), state="disabled")
+        self.console.pack(fill="both", expand=True, padx=8, pady=(2, 6))
+
+    def log(self, msg: str):
+        def _append():
+            self.console.configure(state="normal")
+            self.console.insert("end", f"> {msg}\n")
+            self.console.see("end")
+            self.console.configure(state="disabled")
+        self.after(0, _append)
+
+    def _on_global_key(self, event):
+        if isinstance(event.widget, (tk.Entry, tk.Text)):
+            return
+        if event.char and event.char.lower() == "c":
+            self.toggle_chat()
+
+    def toggle_chat(self, force=None):
+        self.chat_visible = (not self.chat_visible) if force is None else force
+        if self.chat_visible:
+            # Lower-center position matching your circled area
+            self.chat_frame.place(relx=0.5, rely=0.88, anchor="center", relwidth=0.90)
+            self.chat_entry.focus_set()
+        else:
+            self.chat_frame.place_forget()
+            self.focus_set()
+
+    def _animate_core(self):
+        c = self.hud_canvas
+        c.delete("all")
+        w = max(c.winfo_width(), 300)
+        h = max(c.winfo_height(), 300)
+        cx, cy = w // 2, int(h * 0.43)
+        r_outer = min(w, h) // 3
+
+        c.create_oval(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer, outline="#0e4a6b", width=2)
+        c.create_oval(cx - r_outer + 18, cy - r_outer + 18, cx + r_outer - 18, cy + r_outer - 18, outline="#00e5ff", width=2)
+        for i in range(12):
+            ang = math.radians(self.angle + i * 30)
+            x1 = cx + (r_outer - 14) * math.cos(ang)
+            y1 = cy + (r_outer - 14) * math.sin(ang)
+            x2 = cx + (r_outer - 2) * math.cos(ang)
+            y2 = cy + (r_outer - 2) * math.sin(ang)
+            c.create_line(x1, y1, x2, y2, fill="#00e5ff", width=2)
+
+        c.create_text(cx, cy - 8, text="CURSOR LINK ACTIVE", fill="#00e5ff", font=("Consolas", 9, "bold"))
+        c.create_text(cx, cy + 10, text="PRESS 'C' FOR CHAT", fill="#7bdff2", font=("Consolas", 8))
+
+        self.angle = (self.angle + 2) % 360
+        self.after(60, self._animate_core)
+
+    def _refresh_battery(self):
+        pct, status = get_battery_info()
+        self.bat_pct_lbl.configure(text=f"{pct}% POWER")
+        self.bat_status_lbl.configure(text=f"STATUS: {status}")
+        self.bat_bar.delete("all")
+        w = max(self.bat_bar.winfo_width(), 220)
+        fill_w = int((w - 4) * (pct / 100.0))
+        self.bat_bar.create_rectangle(2, 2, fill_w, 10, fill="#2ef29d", outline="")
+        self.after(15000, self._refresh_battery)
+
+    def _start_rec(self):
+        self.recording = True
+        self.rec_state_lbl.configure(text="STATUS: RECORDING CURSOR & SCREEN...", fg="#ff6b7a")
+        self.log("Macro & screen telemetry recording started.")
+
+    def _stop_rec(self):
+        self.recording = False
+        self.rec_state_lbl.configure(text="STATUS: STANDBY / IDLE", fg="#ffaa00")
+        self.log("Recording stopped.")
+
+    def _save_rec(self):
+        out = CONFIG_DIR / "last_capture.png"
+        ImageGrab.grab().save(out)
+        self.log(f"Snapshot saved to {out}")
+
+    def open_app_scanner(self):
+        self.log("Scanning PC for installed software (games automatically blocked)...")
+        threading.Thread(target=self._scan_worker, daemon=True).start()
+
+    def _scan_worker(self):
+        scan_dirs = [
+            Path(os.environ.get("ProgramFiles", "C:\\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")),
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs",
+        ]
+        found = []
+        blocked = 0
+        seen = set()
+        for root_dir in scan_dirs:
+            if not root_dir or not root_dir.exists():
+                continue
+            for exe in root_dir.rglob("*.exe"):
+                low = str(exe).lower()
+                if low in seen:
+                    continue
+                seen.add(low)
+                if is_game_app(exe.stem, low):
+                    blocked += 1
+                    continue
+                found.append({"name": exe.stem, "path": str(exe)})
+                if len(found) >= 100:
+                    break
+            if len(found) >= 100:
+                break
+
+        self.blocked_count = blocked
+        self.after(0, lambda: self._show_permission_dialog(found, blocked))
+
+    def _show_permission_dialog(self, found_apps, blocked_count):
+        self.games_lbl.configure(text=f"GAME GUARD: {blocked_count} GAMES BLOCKED")
+        win = tk.Toplevel(self)
+        win.title("JARVIS App Access Permission")
+        win.geometry("460x440")
+        win.configure(bg="#091526")
+
+        tk.Label(win, text="GRANT ACCESS TO DISCOVERED PC SOFTWARE", fg="#00e5ff", bg="#091526",
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=12, pady=(10, 4))
+        tk.Label(win, text=f"Found {len(found_apps)} apps ({blocked_count} games blocked). Select apps JARVIS may control:",
+                 fg="#b8e0f5", bg="#091526", font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=(0, 8))
+
+        canvas = tk.Canvas(win, bg="#050c17", highlightthickness=1, highlightbackground="#164666")
+        scrollbar = tk.Scrollbar(win, orient="vertical", command=canvas.yview)
+        list_frame = tk.Frame(canvas, bg="#050c17")
+        list_frame.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=list_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True, padx=(12, 0), pady=4)
+        scrollbar.pack(side="right", fill="y", padx=(0, 12), pady=4)
+
+        allowed_paths = {a.get("path", "").lower() for a in self.allowed_apps}
+        vars_list = []
+        for app in found_apps:
+            var = tk.BooleanVar(value=(app["path"].lower() in allowed_paths or not allowed_paths))
+            cb = tk.Checkbutton(list_frame, text=app["name"], variable=var, bg="#050c17", fg="#dff6ff",
+                                selectcolor="#0f2744", activebackground="#050c17", font=("Consolas", 9))
+            cb.pack(anchor="w", padx=6, pady=1)
+            vars_list.append((var, app))
+
+        def _save():
+            chosen = [app for var, app in vars_list if var.get() and not is_game_app(app["name"], app["path"])]
+            ALLOWED_FILE.write_text(json.dumps(chosen, indent=2), encoding="utf-8")
+            self.allowed_apps = chosen
+            self.apps_lbl.configure(text=f"ALL PC APPS: {len(chosen)} AUTHORIZED")
+            self.log(f"Access granted to {len(chosen)} PC apps ({blocked_count} games remain blocked).")
+            win.destroy()
+
+        btn_row = tk.Frame(win, bg="#091526")
+        btn_row.pack(fill="x", padx=12, pady=10)
+        tk.Button(btn_row, text="GRANT SELECTED ACCESS", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=6,
+                  font=("Segoe UI", 9, "bold"), command=_save).pack(side="right")
+
+    def _submit_chat(self):
+        cmd = self.chat_entry.get().strip()
+        if not cmd:
+            return
+        self.chat_entry.delete(0, "end")
+        self.execute_command(cmd)
+
+    def _submit_directive_box(self):
+        cmd = self.dir_text.get("1.0", "end").strip()
+        if not cmd:
+            return
+        self.execute_command(cmd)
+
+    def execute_command(self, directive: str):
+        if is_game_app(directive):
+            self.log("BLOCKED BY GAME GUARD: Games cannot be controlled by JARVIS.")
+            return
+        self.log(f"Directive: {directive}")
+        threading.Thread(target=self._run_groq_vision, args=(directive,), daemon=True).start()
+
+    def _run_groq_vision(self, directive: str):
+        api_key = os.environ.get("GROQ_API_KEY", "").strip()
+        if not api_key:
+            self.log('Missing GROQ_API_KEY. Run in PowerShell: setx GROQ_API_KEY "your_key"')
+            return
+
+        shot = ImageGrab.grab()
+        shot.thumbnail((1280, 720))
+        buf = io.BytesIO()
+        shot.save(buf, format="JPEG", quality=75)
+        b64_img = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+        prompt = (
+            f"User directive: {directive}\n"
+            f"Authorized non-game apps: {[a.get('name') for a in self.allowed_apps[:25]]}\n"
+            "Never open or control games. Reply with ONE JSON object only: "
+            '{"action":"click","x":500,"y":300,"text":""} or {"action":"type","text":"..."} or {"action":"done","note":"..."}'
+        )
+
+        payload = {
+            "model": "qwen/qwen3.8-27b",
+            "temperature": 0.1,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}}
+                ]
+            }]
+        }
+
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": f"Jarvis/{APP_VERSION}"
+            },
+            method="POST"
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            content = data["choices"][0]["message"]["content"].strip()
+            start, end = content.find("{"), content.rfind("}") + 1
+            cmd = json.loads(content[start:end]) if start != -1 else {"action": "done", "note": content}
+
+            if is_game_app(str(cmd.get("text", "")), str(cmd.get("note", ""))):
+                self.log("BLOCKED: Action targeted a game.")
+                return
+
+            if cmd.get("action") == "click":
+                sw, sh = pyautogui.size()
+                x = max(0, min(sw - 1, int(cmd.get("x", sw // 2))))
+                y = max(0, min(sh - 1, int(cmd.get("y", sh // 2))))
+                pyautogui.moveTo(x, y, duration=0.45)
+                pyautogui.click()
+                self.log(f"Cursor moved & clicked ({x}, {y}).")
+            elif cmd.get("action") == "type":
+                pyautogui.write(str(cmd.get("text", "")), interval=0.03)
+                self.log(f"Typed: {cmd.get('text', '')}")
+            else:
+                self.log(str(cmd.get("note", "Completed.")))
+        except Exception as exc:
+            self.log(f"Groq vision error: {exc}")
+
+    def check_github_update(self):
+        self.log(f"Checking github.com/{GITHUB_REPO}/releases/latest ...")
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _update_worker(self):
+        url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+        req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-Updater"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                rel = json.loads(resp.read().decode("utf-8"))
+            latest = rel.get("tag_name", "").lstrip("v")
+            if not latest or latest == APP_VERSION:
+                self.log(f"Already up to date (v{APP_VERSION}).")
+                return
+
+            exe_url = next(
+                (a.get("browser_download_url") for a in rel.get("assets", []) if a.get("name", "").lower().endswith(".exe")),
+                None
+            )
+            if not exe_url:
+                self.log(f"Release v{latest} found on GitHub, no .exe installer attached.")
+                return
+
+            installer_path = CONFIG_DIR / "JarvisUpdateInstaller.exe"
+            urllib.request.urlretrieve(exe_url, installer_path)
+            subprocess.Popen([str(installer_path)], shell=False)
+            self.log(f"Downloaded v{latest} installer and launched update.")
+        except Exception as exc:
+            self.log(f"Update check failed: {exc}")
+
+
+if __name__ == "__main__":
+    app = JarvisApp()
+    app.mainloop()
