@@ -1,38 +1,107 @@
-name: Build Jarvis Windows Installer
+name: Auto Tag and Release Jarvis
+
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+    paths-ignore:
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build:
+  tag-and-release:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          python-version: '3.11'
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build Jarvis.exe
-        run: |
-          pip install mss pyautogui requests pillow pyinstaller
-          pyinstaller --onefile --noconsole --name Jarvis jarvis.py
-
-      - name: Build Windows Installer (Jarvis-Setup.exe)
-        run: |
-          choco install innosetup -y
-          iscc installer.iss
-
-      - name: Get Version & Publish Release
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'SilentlyContinue'
-          $ver = (Select-String -Path jarvis.py -Pattern 'APP_VERSION = "(.*)"').Matches.Groups[1].Value
-          gh release delete "v$ver" --yes --cleanup-tag *>$null
-          $ErrorActionPreference = 'Stop'
-          gh release create "v$ver" dist\Jarvis.exe Output\Jarvis-Setup.exe --title "Jarvis v$ver" --notes "Latest Jarvis build"
+      - name: Compute next version tag and update jarvis.py
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          git fetch --tags --force
+
+          $latestTag = git tag -l "v*" --sort=-v:refname | Select-Object -First 1
+          if (-not $latestTag) {
+            $major = 1
+            $minor = 0
+            $patch = 4
+          } else {
+            $clean = $latestTag.TrimStart("v")
+            $parts = $clean.Split(".")
+            $major = [int]($parts[0])
+            $minor = [int]($parts[1])
+            $patch = ([int]($parts[2])) + 1
+          }
+
+          $newVer = "$major.$minor.$patch"
+          $newTag = "v$newVer"
+
+          $lastMsg = git log -1 --pretty=%B
+          if ($lastMsg -match "^chore\(release\): bump version to v") {
+            Write-Host "Skipping version bump on release commit."
+            exit 0
+          }
+
+          $code = Get-Content "jarvis.py" -Raw
+          $updatedCode = [regex]::Replace($code, 'APP_VERSION\s*=\s*"[^"]+"', "APP_VERSION = `"$newVer`"")
+          Set-Content -Path "jarvis.py" -Value $updatedCode -NoNewline
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add jarvis.py
+          git commit -m "chore(release): bump version to $newTag"
+          git push origin HEAD:main
+
+          git tag -a $newTag -m "Release $newTag"
+          git push origin $newTag
+
+          "NEW_TAG=$newTag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "NEW_VER=$newVer" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Python
+        if: env.NEW_TAG != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build dependencies
+        if: env.NEW_TAG != ''
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pyautogui pillow
+
+      - name: Build versioned installer
+        if: env.NEW_TAG != ''
+        shell: pwsh
+        run: |
+          $ver = $env:NEW_VER
+          pyinstaller --noconfirm --onefile --windowed --name "Jarvis" jarvis.py
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if ((Test-Path "installer.iss") -and (Test-Path $iscc)) {
+            & $iscc "/DAppVersion=$ver" "/DOutputBaseFilename=Jarvis-Setup-v$ver" "installer.iss"
+          } else {
+            New-Item -ItemType Directory -Force -Path "Output" | Out-Null
+            Copy-Item "dist\Jarvis.exe" "Output\Jarvis-Setup-v$ver.exe" -Force
+          }
+
+      - name: Create GitHub Release with installer
+        if: env.NEW_TAG != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = $env:NEW_TAG
+          $asset = Get-ChildItem -Path "Output" -Filter "Jarvis-Setup-*.exe" | Select-Object -First 1
+          if (-not $asset) {
+            throw "No Jarvis-Setup-*.exe asset found in Output."
+          }
+          gh release create $tag $asset.FullName --title "$tag" --generate-notes
