@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.5"
 APP_USER_MODEL_ID = "LightningBlade.Jarvis"
 
 BLOCKED_KEYWORDS = [
@@ -71,21 +71,20 @@ def find_iscc_exe():
 
 
 def render_emblem_icon(size: int = 256) -> Image.Image:
-    """Renders a crisp shield + cursor emblem for window, taskbar, and .ico pinning."""
-    glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    """Renders a crisp, unblurred shield + cursor emblem."""
     sharp = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
     sd = ImageDraw.Draw(sharp)
 
     cx = size * 0.5
     cy = size * 0.5
-    r = size * 0.42
+    r = size * 0.43
     cyan = (0, 229, 255, 255)
     amber = (255, 174, 25, 255)
+    w_outer = max(3, size // 44)
+    w_inner = max(2, size // 64)
 
-    gd.ellipse((cx - r, cy - r, cx + r, cy + r), outline=cyan, width=max(4, size // 32))
-    sd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(6, 18, 34, 255), outline=cyan, width=max(3, size // 42))
-    sd.ellipse((cx - r * 0.84, cy - r * 0.84, cx + r * 0.84, cy + r * 0.84), outline=amber, width=max(2, size // 64))
+    sd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(6, 18, 34, 255), outline=cyan, width=w_outer)
+    sd.ellipse((cx - r * 0.85, cy - r * 0.85, cx + r * 0.85, cy + r * 0.85), outline=amber, width=w_inner)
 
     sc = r * 0.58
     shield_pts = [
@@ -96,8 +95,8 @@ def render_emblem_icon(size: int = 256) -> Image.Image:
         (cx - sc * 0.70, cy + sc * 0.52),
         (cx - sc * 0.90, cy - sc * 0.65),
     ]
-    gd.polygon(shield_pts, outline=cyan)
     sd.polygon(shield_pts, fill=(8, 30, 54, 255), outline=cyan)
+    sd.line(shield_pts + [shield_pts[0]], fill=cyan, width=w_inner)
 
     cur_pts = [
         (cx - sc * 0.24, cy - sc * 0.42),
@@ -108,14 +107,12 @@ def render_emblem_icon(size: int = 256) -> Image.Image:
         (cx - sc * 0.14, cy + sc * 0.20),
         (cx - sc * 0.34, cy + sc * 0.32),
     ]
-    sd.polygon(cur_pts, fill=cyan, outline=(240, 253, 255, 255))
-
-    blurred = glow.filter(ImageFilter.GaussianBlur(radius=max(3, size // 36)))
-    return Image.alpha_composite(blurred, sharp)
+    sd.polygon(cur_pts, fill=cyan, outline=(245, 254, 255, 255))
+    return sharp
 
 
 def ensure_ico_file(source_png: Path = None) -> Path:
-    """Ensures a multi-size .ico exists so Windows taskbar pinning uses the JARVIS emblem."""
+    """Ensures a multi-size .ico exists for window and shortcut icons."""
     try:
         if source_png and source_png.exists():
             base = Image.open(source_png).convert("RGBA")
@@ -144,7 +141,7 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
     sd = ImageDraw.Draw(sharp_layer)
 
     step = 26
-    grid_col = (14, 52, 78, 75)
+    grid_col = (14, 52, 78, 70)
     for x in range(0, w, step):
         gd.line((x, 0, x, h), fill=grid_col, width=1)
     for y in range(0, h, step):
@@ -154,7 +151,7 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
     sd.rectangle((pad, pad, w - pad, h - pad), outline=(16, 62, 92, 180), width=1)
     b_len = 22
     cyan = (0, 229, 255, 255)
-    soft_cyan = (0, 185, 225, 175)
+    soft_cyan = (0, 185, 225, 185)
     amber = (255, 174, 25, 255)
     dim_cyan = (18, 86, 124, 215)
 
@@ -164,7 +161,7 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
         (pad, h - pad, 1, -1),
         (w - pad, h - pad, -1, -1),
     ]:
-        gl.line([(bx + dx * b_len, by), (bx, by), (bx, by + dy * b_len)], fill=cyan, width=4)
+        gl.line([(bx + dx * b_len, by), (bx, by), (bx, by + dy * b_len)], fill=cyan, width=3)
         sd.line([(bx + dx * b_len, by), (bx, by), (bx, by + dy * b_len)], fill=cyan, width=2)
 
     cx = w * 0.50
@@ -172,24 +169,24 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
     r = min(w, h) * 0.31
 
     sd.ellipse((cx - r * 1.18, cy - r * 1.18, cx + r * 1.18, cy + r * 1.18), outline=(14, 58, 88, 160), width=1)
-    sd.ellipse((cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72), fill=(6, 22, 42, 225), outline=dim_cyan, width=2)
+    sd.ellipse((cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72), fill=(6, 22, 42, 230), outline=dim_cyan, width=2)
 
     for side in (-1, 1):
         b_box = (cx - r * 1.12, cy - r * 1.12, cx + r * 1.12, cy + r * 1.12)
         start_a = (-38 if side == 1 else 142) + math.sin(math.radians(angle)) * 4
-        gl.arc(b_box, start=start_a, end=start_a + 76, fill=cyan, width=6)
+        gl.arc(b_box, start=start_a, end=start_a + 76, fill=cyan, width=4)
         sd.arc(b_box, start=start_a, end=start_a + 76, fill=cyan, width=3)
 
     main_box = (cx - r, cy - r, cx + r, cy + r)
     for i in range(4):
         a0 = (angle * 1.3 + i * 90) % 360
-        gl.arc(main_box, start=a0, end=a0 + 52, fill=cyan, width=6)
+        gl.arc(main_box, start=a0, end=a0 + 52, fill=cyan, width=4)
         sd.arc(main_box, start=a0, end=a0 + 52, fill=cyan, width=3)
 
     amber_box = (cx - r * 0.84, cy - r * 0.84, cx + r * 0.84, cy + r * 0.84)
     for i in range(2):
         a0 = (-angle * 1.8 + i * 180) % 360
-        gl.arc(amber_box, start=a0, end=a0 + 38, fill=amber, width=5)
+        gl.arc(amber_box, start=a0, end=a0 + 38, fill=amber, width=3)
         sd.arc(amber_box, start=a0, end=a0 + 38, fill=amber, width=2)
 
     for i in range(48):
@@ -199,9 +196,10 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
         r2 = r1 - t_len
         x1, y1 = cx + r1 * math.cos(rad), cy + r1 * math.sin(rad)
         x2, y2 = cx + r2 * math.cos(rad), cy + r2 * math.sin(rad)
-        col = cyan if i % 6 == 0 else (24, 115, 154, 190)
+        col = cyan if i % 6 == 0 else (24, 115, 154, 195)
         sd.line((x1, y1, x2, y2), fill=col, width=2 if i % 6 == 0 else 1)
 
+    # Sharp shield + cursor drawn cleanly on sharp_layer (no blur)
     sc = max(r * 0.22, 22.0)
     shield_pts = [
         (cx, cy - sc * 1.15),
@@ -211,8 +209,8 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
         (cx - sc * 0.72, cy + sc * 0.52),
         (cx - sc * 0.92, cy - sc * 0.68),
     ]
-    gl.polygon(shield_pts, outline=cyan)
-    sd.polygon(shield_pts, fill=(8, 30, 54, 245), outline=cyan)
+    sd.polygon(shield_pts, fill=(8, 30, 54, 250), outline=cyan)
+    sd.line(shield_pts + [shield_pts[0]], fill=cyan, width=2)
 
     cur_pts = [
         (cx - sc * 0.24, cy - sc * 0.42),
@@ -223,7 +221,7 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
         (cx - sc * 0.14, cy + sc * 0.20),
         (cx - sc * 0.34, cy + sc * 0.32),
     ]
-    sd.polygon(cur_pts, fill=cyan, outline=(240, 253, 255, 255))
+    sd.polygon(cur_pts, fill=cyan, outline=(245, 254, 255, 255))
 
     tl_x, tl_y = max(18, int(cx - r * 1.48)), max(18, int(cy - r * 0.95))
     sd.line((tl_x, tl_y + 20, tl_x + 74, tl_y + 20, cx - r * 0.78, cy - r * 0.52), fill=soft_cyan, width=2)
@@ -239,7 +237,7 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
         sharp_layer.paste(mini_preview.resize((pw, ph), Image.Resampling.BILINEAR), (px, py))
         sd.rectangle((px - 2, py - 2, px + pw + 2, py + ph + 2), outline=cyan, width=1)
 
-    glow_blurred = glow_layer.filter(ImageFilter.GaussianBlur(radius=7))
+    glow_blurred = glow_layer.filter(ImageFilter.GaussianBlur(radius=4))
     out = Image.alpha_composite(base, grid_layer)
     out = Image.alpha_composite(out, glow_blurred)
     out = Image.alpha_composite(out, sharp_layer)
