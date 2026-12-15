@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 
 BLOCKED_KEYWORDS = [
     "steam", "epicgames", "riot", "battlenet", "ubisoft", "ea desktop",
