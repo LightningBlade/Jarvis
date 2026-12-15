@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.7"
 APP_USER_MODEL_ID = "LightningBlade.Jarvis"
 
 BLOCKED_KEYWORDS = [
