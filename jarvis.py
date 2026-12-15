@@ -19,7 +19,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.5"
+APP_USER_MODEL_ID = "LightningBlade.Jarvis"
 
 BLOCKED_KEYWORDS = [
     "steam", "epicgames", "riot", "battlenet", "ubisoft", "ea desktop",
@@ -30,6 +31,7 @@ BLOCKED_KEYWORDS = [
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Jarvis"
 CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_FILE = CONFIG_DIR / "allowed_apps.json"
+GENERATED_ICO_FILE = CONFIG_DIR / "jarvis.ico"
 
 
 def resource_path(relative: str) -> Path:
@@ -68,6 +70,67 @@ def find_iscc_exe():
     return "ISCC.exe"
 
 
+def render_emblem_icon(size: int = 256) -> Image.Image:
+    """Renders a crisp shield + cursor emblem for window, taskbar, and .ico pinning."""
+    glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    sharp = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    sd = ImageDraw.Draw(sharp)
+
+    cx = size * 0.5
+    cy = size * 0.5
+    r = size * 0.42
+    cyan = (0, 229, 255, 255)
+    amber = (255, 174, 25, 255)
+
+    gd.ellipse((cx - r, cy - r, cx + r, cy + r), outline=cyan, width=max(4, size // 32))
+    sd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(6, 18, 34, 255), outline=cyan, width=max(3, size // 42))
+    sd.ellipse((cx - r * 0.84, cy - r * 0.84, cx + r * 0.84, cy + r * 0.84), outline=amber, width=max(2, size // 64))
+
+    sc = r * 0.58
+    shield_pts = [
+        (cx, cy - sc * 1.12),
+        (cx + sc * 0.90, cy - sc * 0.65),
+        (cx + sc * 0.70, cy + sc * 0.52),
+        (cx, cy + sc * 1.12),
+        (cx - sc * 0.70, cy + sc * 0.52),
+        (cx - sc * 0.90, cy - sc * 0.65),
+    ]
+    gd.polygon(shield_pts, outline=cyan)
+    sd.polygon(shield_pts, fill=(8, 30, 54, 255), outline=cyan)
+
+    cur_pts = [
+        (cx - sc * 0.24, cy - sc * 0.42),
+        (cx + sc * 0.42, cy + sc * 0.06),
+        (cx + sc * 0.06, cy + sc * 0.14),
+        (cx + sc * 0.22, cy + sc * 0.52),
+        (cx + sc * 0.02, cy + sc * 0.58),
+        (cx - sc * 0.14, cy + sc * 0.20),
+        (cx - sc * 0.34, cy + sc * 0.32),
+    ]
+    sd.polygon(cur_pts, fill=cyan, outline=(240, 253, 255, 255))
+
+    blurred = glow.filter(ImageFilter.GaussianBlur(radius=max(3, size // 36)))
+    return Image.alpha_composite(blurred, sharp)
+
+
+def ensure_ico_file(source_png: Path = None) -> Path:
+    """Ensures a multi-size .ico exists so Windows taskbar pinning uses the JARVIS emblem."""
+    try:
+        if source_png and source_png.exists():
+            base = Image.open(source_png).convert("RGBA")
+        else:
+            base = render_emblem_icon(256)
+        base.save(
+            GENERATED_ICO_FILE,
+            format="ICO",
+            sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+        return GENERATED_ICO_FILE
+    except Exception:
+        return GENERATED_ICO_FILE
+
+
 def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image = None) -> Image.Image:
     w = max(w, 360)
     h = max(h, 360)
@@ -87,7 +150,6 @@ def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image 
     for y in range(0, h, step):
         gd.line((0, y, w, y), fill=grid_col, width=1)
 
-    # Outer tactical frame & chamfered corner brackets
     pad = 6
     sd.rectangle((pad, pad, w - pad, h - pad), outline=(16, 62, 92, 180), width=1)
     b_len = 22
@@ -234,29 +296,46 @@ class JarvisApp(tk.Tk):
         self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle chat bar.")
 
     def _apply_window_icon(self):
+        ico_applied = False
         for name in ("jarvis.ico", "logo.ico"):
             ico_path = resource_path(name)
             if ico_path.exists():
                 try:
                     self.iconbitmap(default=str(ico_path))
+                    ico_applied = True
+                    break
                 except Exception:
                     pass
 
+        png_found = None
         for name in ("jarvis.png", "logo.png"):
-            png_path = resource_path(name)
-            if png_path.exists():
+            p = resource_path(name)
+            if p.exists():
+                png_found = p
+                break
+
+        if not ico_applied:
+            gen_ico = ensure_ico_file(png_found)
+            if gen_ico.exists():
                 try:
-                    pil_img = Image.open(png_path).resize((36, 36), Image.Resampling.LANCZOS)
-                    self.custom_logo_photo = ImageTk.PhotoImage(pil_img)
-                    self.taskbar_icon_photo = ImageTk.PhotoImage(pil_img.resize((64, 64), Image.Resampling.LANCZOS))
-                    self.iconphoto(True, self.taskbar_icon_photo)
-                    return
+                    self.iconbitmap(default=str(gen_ico))
                 except Exception:
                     pass
+
+        if png_found is not None:
+            try:
+                pil_img = Image.open(png_found).convert("RGBA")
+                self.custom_logo_photo = ImageTk.PhotoImage(pil_img.resize((36, 36), Image.Resampling.LANCZOS))
+                self.taskbar_icon_photo = ImageTk.PhotoImage(pil_img.resize((64, 64), Image.Resampling.LANCZOS))
+                self.iconphoto(True, self.taskbar_icon_photo)
+                return
+            except Exception:
+                pass
 
         try:
-            fallback_img = render_tactical_hud(160, 160, 0.0).resize((64, 64), Image.Resampling.LANCZOS)
-            self.taskbar_icon_photo = ImageTk.PhotoImage(fallback_img)
+            emblem = render_emblem_icon(128)
+            self.custom_logo_photo = ImageTk.PhotoImage(emblem.resize((36, 36), Image.Resampling.LANCZOS))
+            self.taskbar_icon_photo = ImageTk.PhotoImage(emblem.resize((64, 64), Image.Resampling.LANCZOS))
             self.iconphoto(True, self.taskbar_icon_photo)
         except Exception:
             pass
@@ -880,6 +959,10 @@ class JarvisApp(tk.Tk):
 
 
 if __name__ == "__main__":
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
