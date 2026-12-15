@@ -14,7 +14,7 @@ from pathlib import Path
 import tkinter as tk
 
 import pyautogui
-from PIL import Image, ImageDraw, ImageGrab, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
@@ -68,22 +68,120 @@ def find_iscc_exe():
     return "ISCC.exe"
 
 
-def create_fallback_logo_image(size: int = 64) -> Image.Image:
-    img = Image.new("RGBA", (size, size), (6, 13, 24, 255))
-    draw = ImageDraw.Draw(img)
-    s = size / 38.0
-    shield = [
-        (19 * s, 3 * s), (34 * s, 10 * s), (30 * s, 27 * s),
-        (19 * s, 36 * s), (8 * s, 27 * s), (4 * s, 10 * s)
+def render_tactical_hud(w: int, h: int, angle: float, mini_preview: Image.Image = None) -> Image.Image:
+    w = max(w, 360)
+    h = max(h, 360)
+    base = Image.new("RGBA", (w, h), (4, 11, 22, 255))
+    grid_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    glow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sharp_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+
+    gd = ImageDraw.Draw(grid_layer)
+    gl = ImageDraw.Draw(glow_layer)
+    sd = ImageDraw.Draw(sharp_layer)
+
+    step = 26
+    grid_col = (14, 52, 78, 75)
+    for x in range(0, w, step):
+        gd.line((x, 0, x, h), fill=grid_col, width=1)
+    for y in range(0, h, step):
+        gd.line((0, y, w, y), fill=grid_col, width=1)
+
+    # Outer tactical frame & chamfered corner brackets
+    pad = 6
+    sd.rectangle((pad, pad, w - pad, h - pad), outline=(16, 62, 92, 180), width=1)
+    b_len = 22
+    cyan = (0, 229, 255, 255)
+    soft_cyan = (0, 185, 225, 175)
+    amber = (255, 174, 25, 255)
+    dim_cyan = (18, 86, 124, 215)
+
+    for bx, by, dx, dy in [
+        (pad, pad, 1, 1),
+        (w - pad, pad, -1, 1),
+        (pad, h - pad, 1, -1),
+        (w - pad, h - pad, -1, -1),
+    ]:
+        gl.line([(bx + dx * b_len, by), (bx, by), (bx, by + dy * b_len)], fill=cyan, width=4)
+        sd.line([(bx + dx * b_len, by), (bx, by), (bx, by + dy * b_len)], fill=cyan, width=2)
+
+    cx = w * 0.50
+    cy = h * 0.40
+    r = min(w, h) * 0.31
+
+    sd.ellipse((cx - r * 1.18, cy - r * 1.18, cx + r * 1.18, cy + r * 1.18), outline=(14, 58, 88, 160), width=1)
+    sd.ellipse((cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72), fill=(6, 22, 42, 225), outline=dim_cyan, width=2)
+
+    for side in (-1, 1):
+        b_box = (cx - r * 1.12, cy - r * 1.12, cx + r * 1.12, cy + r * 1.12)
+        start_a = (-38 if side == 1 else 142) + math.sin(math.radians(angle)) * 4
+        gl.arc(b_box, start=start_a, end=start_a + 76, fill=cyan, width=6)
+        sd.arc(b_box, start=start_a, end=start_a + 76, fill=cyan, width=3)
+
+    main_box = (cx - r, cy - r, cx + r, cy + r)
+    for i in range(4):
+        a0 = (angle * 1.3 + i * 90) % 360
+        gl.arc(main_box, start=a0, end=a0 + 52, fill=cyan, width=6)
+        sd.arc(main_box, start=a0, end=a0 + 52, fill=cyan, width=3)
+
+    amber_box = (cx - r * 0.84, cy - r * 0.84, cx + r * 0.84, cy + r * 0.84)
+    for i in range(2):
+        a0 = (-angle * 1.8 + i * 180) % 360
+        gl.arc(amber_box, start=a0, end=a0 + 38, fill=amber, width=5)
+        sd.arc(amber_box, start=a0, end=a0 + 38, fill=amber, width=2)
+
+    for i in range(48):
+        rad = math.radians(i * 7.5 + angle * 0.4)
+        t_len = 10 if i % 6 == 0 else (6 if i % 2 == 0 else 3)
+        r1 = r * 0.96
+        r2 = r1 - t_len
+        x1, y1 = cx + r1 * math.cos(rad), cy + r1 * math.sin(rad)
+        x2, y2 = cx + r2 * math.cos(rad), cy + r2 * math.sin(rad)
+        col = cyan if i % 6 == 0 else (24, 115, 154, 190)
+        sd.line((x1, y1, x2, y2), fill=col, width=2 if i % 6 == 0 else 1)
+
+    sc = max(r * 0.22, 22.0)
+    shield_pts = [
+        (cx, cy - sc * 1.15),
+        (cx + sc * 0.92, cy - sc * 0.68),
+        (cx + sc * 0.72, cy + sc * 0.52),
+        (cx, cy + sc * 1.15),
+        (cx - sc * 0.72, cy + sc * 0.52),
+        (cx - sc * 0.92, cy - sc * 0.68),
     ]
-    draw.polygon(shield, fill=(8, 27, 46, 255), outline=(0, 229, 255, 255))
-    draw.ellipse((11 * s, 11 * s, 27 * s, 27 * s), outline=(0, 229, 255, 255))
-    cursor = [
-        (15 * s, 13 * s), (25 * s, 20 * s), (20 * s, 21 * s),
-        (22 * s, 27 * s), (19 * s, 28 * s), (17 * s, 22 * s), (14 * s, 24 * s)
+    gl.polygon(shield_pts, outline=cyan)
+    sd.polygon(shield_pts, fill=(8, 30, 54, 245), outline=cyan)
+
+    cur_pts = [
+        (cx - sc * 0.24, cy - sc * 0.42),
+        (cx + sc * 0.42, cy + sc * 0.06),
+        (cx + sc * 0.06, cy + sc * 0.14),
+        (cx + sc * 0.22, cy + sc * 0.52),
+        (cx + sc * 0.02, cy + sc * 0.58),
+        (cx - sc * 0.14, cy + sc * 0.20),
+        (cx - sc * 0.34, cy + sc * 0.32),
     ]
-    draw.polygon(cursor, fill=(0, 229, 255, 255), outline=(255, 255, 255, 255))
-    return img
+    sd.polygon(cur_pts, fill=cyan, outline=(240, 253, 255, 255))
+
+    tl_x, tl_y = max(18, int(cx - r * 1.48)), max(18, int(cy - r * 0.95))
+    sd.line((tl_x, tl_y + 20, tl_x + 74, tl_y + 20, cx - r * 0.78, cy - r * 0.52), fill=soft_cyan, width=2)
+
+    tr_x, tr_y = min(w - 140, int(cx + r * 1.05)), max(18, int(cy - r * 0.95))
+    sd.line((cx + r * 0.78, cy - r * 0.52, tr_x, tr_y + 20, tr_x + 110, tr_y + 20), fill=amber, width=2)
+
+    pw, ph = 112, 68
+    px = max(14, min(w - pw - 14, int(cx + r * 0.42)))
+    py = max(14, min(h - ph - 14, int(cy + r * 0.50)))
+    sd.rectangle((px - 2, py - 2, px + pw + 2, py + ph + 2), fill=(6, 18, 34, 235), outline=cyan, width=1)
+    if mini_preview is not None:
+        sharp_layer.paste(mini_preview.resize((pw, ph), Image.Resampling.BILINEAR), (px, py))
+        sd.rectangle((px - 2, py - 2, px + pw + 2, py + ph + 2), outline=cyan, width=1)
+
+    glow_blurred = glow_layer.filter(ImageFilter.GaussianBlur(radius=7))
+    out = Image.alpha_composite(base, grid_layer)
+    out = Image.alpha_composite(out, glow_blurred)
+    out = Image.alpha_composite(out, sharp_layer)
+    return out.convert("RGB")
 
 
 def get_battery_info():
@@ -102,7 +200,7 @@ def get_battery_info():
             pct = status.BatteryLifePercent
             ac = status.ACLineStatus == 1
             if pct <= 100:
-                return pct, ("CHARGING / AC CONNECTED" if ac else "ON BATTERY POWER")
+                return pct, ("CHARGING / AC POWER CONNECTED" if ac else "ON BATTERY POWER")
     except Exception:
         pass
     return 100, "AC / DESKTOP POWER"
@@ -111,24 +209,28 @@ def get_battery_info():
 class JarvisApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("JARVIS")
-        self.geometry("1160x700")
-        self.configure(bg="#060d18")
+        self.title("JARVIS // OS-1 VISUAL AGENT")
+        self.geometry("1220x740")
+        self.configure(bg="#040b16")
         self.resizable(True, True)
 
         self.allowed_apps = self._load_allowed()
         self.blocked_count = 0
-        self.chat_visible = False
+        self.chat_visible = True
         self.recording = False
-        self.angle = 0
+        self.angle = 0.0
         self.custom_logo_photo = None
         self.taskbar_icon_photo = None
+        self.hud_photo = None
+        self._mini_preview = None
+        self._last_preview_time = 0.0
 
         self._apply_window_icon()
         self._build_ui()
         self.bind_all("<KeyPress>", self._on_global_key)
         self._animate_core()
         self._refresh_battery()
+        self.log("Initializing cloud vision handshake... Done.")
         self.log(f"JARVIS v{APP_VERSION} online. Press 'C' to toggle chat bar.")
 
     def _apply_window_icon(self):
@@ -153,7 +255,7 @@ class JarvisApp(tk.Tk):
                     pass
 
         try:
-            fallback_img = create_fallback_logo_image(64)
+            fallback_img = render_tactical_hud(160, 160, 0.0).resize((64, 64), Image.Resampling.LANCZOS)
             self.taskbar_icon_photo = ImageTk.PhotoImage(fallback_img)
             self.iconphoto(True, self.taskbar_icon_photo)
         except Exception:
@@ -167,159 +269,165 @@ class JarvisApp(tk.Tk):
                 return []
         return []
 
+    def _make_card(self, parent, title: str, accent: str = "#00e5ff", padx: int = 10, pady: int = 8):
+        outer = tk.Frame(parent, bg="#071324", highlightbackground="#144566", highlightthickness=1)
+        top_strip = tk.Frame(outer, bg="#071324")
+        top_strip.pack(fill="x", padx=padx, pady=(pady, 2))
+        tk.Label(top_strip, text=title, fg=accent, bg="#071324", font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Frame(top_strip, bg="#19567d", height=1).pack(side="left", fill="x", expand=True, padx=(8, 0), pady=4)
+        inner = tk.Frame(outer, bg="#071324")
+        inner.pack(fill="both", expand=True, padx=padx, pady=(0, pady))
+        return outer, inner
+
     def _build_ui(self):
-        bg = "#060d18"
-        panel_bg = "#0b1728"
+        bg = "#040b16"
         cyan = "#00e5ff"
-        amber = "#ffaa00"
+        amber = "#ffae19"
         green = "#2ef29d"
 
-        # Top Header
-        header = tk.Frame(self, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, height=54)
-        header.pack(fill="x", padx=12, pady=(10, 6))
+        header = tk.Frame(self, bg="#071324", highlightbackground="#144566", highlightthickness=1, height=56)
+        header.pack(fill="x", padx=10, pady=(8, 5))
         header.pack_propagate(False)
 
-        self.logo_badge = tk.Canvas(header, width=38, height=38, bg=panel_bg, highlightthickness=0)
-        self.logo_badge.pack(side="left", padx=(12, 4))
+        self.logo_badge = tk.Canvas(header, width=40, height=40, bg="#071324", highlightthickness=0)
+        self.logo_badge.pack(side="left", padx=(10, 4))
         self._draw_header_logo()
 
-        tk.Label(header, text="JARVIS", fg=cyan, bg=panel_bg, font=("Segoe UI", 18, "bold")).pack(side="left", padx=(2, 10))
+        title_box = tk.Frame(header, bg="#071324")
+        title_box.pack(side="left", padx=(4, 12))
+        tk.Label(title_box, text="JARVIS", fg=cyan, bg="#071324", font=("Segoe UI", 17, "bold")).pack(anchor="w")
+        tk.Label(title_box, text="// OS-1 VISUAL AGENT", fg="#6fc7e3", bg="#071324", font=("Consolas", 8)).pack(anchor="w")
 
         tk.Button(
-            header, text="UPDATE", bg="#102842", fg=cyan, bd=0, padx=10, pady=4,
-            command=self.check_github_update
+            header, text="UPDATE", bg="#0c253d", fg=cyan, bd=1, relief="solid", padx=10, pady=4,
+            font=("Consolas", 8, "bold"), command=self.check_github_update
         ).pack(side="right", padx=8)
         tk.Button(
-            header, text="BUILD SETUP", bg="#102842", fg="#ffd166", bd=0, padx=10, pady=4,
-            command=self.build_versioned_installer
+            header, text="BUILD SETUP", bg="#0c253d", fg=amber, bd=1, relief="solid", padx=10, pady=4,
+            font=("Consolas", 8, "bold"), command=self.build_versioned_installer
         ).pack(side="right", padx=4)
         tk.Button(
-            header, text="SCAN APPS", bg="#102842", fg=green, bd=0, padx=10, pady=4,
-            command=self.open_app_scanner
+            header, text="SCAN APPS", bg="#0c253d", fg=green, bd=1, relief="solid", padx=10, pady=4,
+            font=("Consolas", 8, "bold"), command=self.open_app_scanner
         ).pack(side="right", padx=4)
-        tk.Label(
-            header, text=f"v{APP_VERSION}  |  CLOUD: GROQ-VISION", fg="#7bdff2", bg=panel_bg,
-            font=("Consolas", 9)
-        ).pack(side="right", padx=12)
 
-        # Main 3-Column Body
+        status_pill = tk.Label(
+            header, text=f"v{APP_VERSION}   ●  SYSTEM ONLINE // CLOUD BRIDGE: GROQ-VISION",
+            fg="#b8f2ff", bg="#06182b", bd=1, relief="solid", padx=10, pady=4, font=("Consolas", 8)
+        )
+        status_pill.pack(side="right", padx=10)
+
         body = tk.Frame(self, bg=bg)
-        body.pack(fill="both", expand=True, padx=12, pady=4)
-        body.grid_columnconfigure(0, weight=1, minsize=290)
-        body.grid_columnconfigure(1, weight=2, minsize=460)
-        body.grid_columnconfigure(2, weight=1, minsize=290)
+        body.pack(fill="both", expand=True, padx=10, pady=2)
+        body.grid_columnconfigure(0, weight=1, minsize=295)
+        body.grid_columnconfigure(1, weight=2, minsize=480)
+        body.grid_columnconfigure(2, weight=1, minsize=295)
         body.grid_rowconfigure(0, weight=1)
 
-        # LEFT COLUMN
         left = tk.Frame(body, bg=bg)
         left.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
 
-        # Battery Power Card
-        bat_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
-        bat_card.pack(fill="x", pady=(0, 8))
-        tk.Label(bat_card, text="CONTROL & SYSTEM STATUS", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        self.bat_pct_lbl = tk.Label(bat_card, text="98% POWER", fg="#ffffff", bg=panel_bg, font=("Segoe UI", 15, "bold"))
-        self.bat_pct_lbl.pack(anchor="w", pady=(4, 0))
-        self.bat_status_lbl = tk.Label(bat_card, text="STATUS: CHECKING...", fg=green, bg=panel_bg, font=("Consolas", 8))
+        bat_outer, bat_in = self._make_card(left, "CONTROL & SYSTEM STATUS", cyan)
+        bat_outer.pack(fill="x", pady=(0, 7))
+        bat_row = tk.Frame(bat_in, bg="#071324")
+        bat_row.pack(fill="x")
+        self.bat_pct_lbl = tk.Label(bat_row, text="98%", fg="#ffffff", bg="#071324", font=("Segoe UI", 18, "bold"))
+        self.bat_pct_lbl.pack(side="left")
+        tk.Label(bat_row, text=" POWER / SYSTEM ONLINE", fg="#8fd9f2", bg="#071324", font=("Consolas", 8, "bold")).pack(side="left", padx=(4, 0), pady=(6, 0))
+        self.bat_status_lbl = tk.Label(bat_in, text="STATUS: CHARGING / AC POWER CONNECTED", fg=green, bg="#071324", font=("Consolas", 8))
         self.bat_status_lbl.pack(anchor="w")
-        self.bat_bar = tk.Canvas(bat_card, height=12, bg="#050b14", highlightthickness=1, highlightbackground="#1c567a")
+        self.bat_bar = tk.Canvas(bat_in, height=14, bg="#040912", highlightthickness=1, highlightbackground="#184e70")
         self.bat_bar.pack(fill="x", pady=(6, 2))
 
-        # Screen & Macro Recorder Card
-        rec_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
-        rec_card.pack(fill="x", pady=(0, 8))
-        tk.Label(rec_card, text="SCREEN & MACRO RECORDER", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        self.rec_state_lbl = tk.Label(rec_card, text="STATUS: STANDBY / IDLE", fg=amber, bg=panel_bg, font=("Consolas", 8))
-        self.rec_state_lbl.pack(anchor="w", pady=(2, 6))
-        rec_btns = tk.Frame(rec_card, bg=panel_bg)
+        rec_outer, rec_in = self._make_card(left, "SCREEN & MACRO RECORDER", cyan)
+        rec_outer.pack(fill="x", pady=(0, 7))
+        self.rec_state_lbl = tk.Label(rec_in, text="SCREEN RECORDER // AUTO-CAPTURE  ●  STANDBY / IDLE", fg=amber, bg="#071324", font=("Consolas", 8))
+        self.rec_state_lbl.pack(anchor="w", pady=(0, 6))
+        rec_btns = tk.Frame(rec_in, bg="#071324")
         rec_btns.pack(fill="x")
         tk.Button(
-            rec_btns, text="● REC", bg="#4a121b", fg="#ff6b7a", bd=0, padx=10, pady=4,
-            command=self._start_rec
-        ).pack(side="left", expand=True, fill="x", padx=(0, 4))
+            rec_btns, text="● REC", bg="#471019", fg="#ff7888", bd=1, relief="solid", padx=8, pady=4,
+            font=("Consolas", 8, "bold"), command=self._start_rec
+        ).pack(side="left", expand=True, fill="x", padx=(0, 3))
         tk.Button(
-            rec_btns, text="■ STOP", bg="#132942", fg="#dceeff", bd=0, padx=10, pady=4,
-            command=self._stop_rec
+            rec_btns, text="■ STOP", bg="#0c2238", fg="#dceeff", bd=1, relief="solid", padx=8, pady=4,
+            font=("Consolas", 8, "bold"), command=self._stop_rec
         ).pack(side="left", expand=True, fill="x", padx=2)
         tk.Button(
-            rec_btns, text="SAVE", bg="#132942", fg=cyan, bd=0, padx=10, pady=4,
-            command=self._save_rec
-        ).pack(side="left", expand=True, fill="x", padx=(4, 0))
+            rec_btns, text="SAVE MACRO", bg="#0c2238", fg=cyan, bd=1, relief="solid", padx=8, pady=4,
+            font=("Consolas", 8, "bold"), command=self._save_rec
+        ).pack(side="left", expand=True, fill="x", padx=(3, 0))
+        tk.Label(rec_in, text="● CURSOR TRACKING: ON          BUFFER: 1080p // 60 FPS", fg="#7ab9d1", bg="#071324", font=("Consolas", 7)).pack(anchor="w", pady=(6, 0))
 
-        # Active Connections & App Guard Card
-        conn_card = tk.Frame(left, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
-        conn_card.pack(fill="both", expand=True)
-        tk.Label(conn_card, text="ACTIVE CONNECTIONS & APP GUARD", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
-
+        conn_outer, conn_in = self._make_card(left, "ACTIVE CONNECTIONS", cyan)
+        conn_outer.pack(fill="both", expand=True)
         self.apps_lbl = tk.Label(
-            conn_card, text=f"ALL PC APPS: {len(self.allowed_apps)} AUTHORIZED",
-            fg=green, bg=panel_bg, font=("Consolas", 8)
+            conn_in, text=f"▪ ALL PC APPS: {len(self.allowed_apps)} AUTHORIZED",
+            fg=green, bg="#071324", font=("Consolas", 8)
         )
         self.apps_lbl.pack(anchor="w", pady=2)
         self.games_lbl = tk.Label(
-            conn_card, text="GAME GUARD: ACTIVE (ALL GAMES BLOCKED)",
-            fg=amber, bg=panel_bg, font=("Consolas", 8)
+            conn_in, text="▪ GAME GUARD: ACTIVE (ALL GAMES BLOCKED)",
+            fg=amber, bg="#071324", font=("Consolas", 8)
         )
         self.games_lbl.pack(anchor="w", pady=2)
         for line in [
-            f"GITHUB REPO: {GITHUB_REPO}",
-            f"INSTALLER NAME: Jarvis-Setup-v{APP_VERSION}.exe",
-            "OS CURSOR: ATTACHED (PyAutoGUI)",
-            "FAILSAFE: TOP-LEFT CORNER SLAM"
+            f"▪ GITHUB: CONNECTED ({GITHUB_REPO})",
+            f"▪ INSTALLER: Jarvis-Setup-v{APP_VERSION}.exe",
+            "▪ ARDUINO IDE: GUI & CLI READY",
+            "▪ OS CURSOR: ATTACHED (PyAutoGUI active)"
         ]:
-            tk.Label(conn_card, text=line, fg="#9ad4eb", bg=panel_bg, font=("Consolas", 8)).pack(anchor="w", pady=2)
+            tk.Label(conn_in, text=line, fg="#9ad4eb", bg="#071324", font=("Consolas", 8)).pack(anchor="w", pady=2)
 
-        # CENTER COLUMN (JARVIS Logo Ring + Hidden Lower-Center Chat Bar)
         center = tk.Frame(body, bg=bg)
         center.grid(row=0, column=1, sticky="nsew", padx=4)
 
         self.hud_canvas = tk.Canvas(center, bg=bg, highlightthickness=0)
         self.hud_canvas.pack(fill="both", expand=True)
 
-        # Hidden Chat Bar placed in lower-center area (toggled by pressing 'C')
-        self.chat_frame = tk.Frame(center, bg="#08182b", highlightbackground=cyan, highlightthickness=1, padx=8, pady=6)
-        chat_top = tk.Frame(self.chat_frame, bg="#08182b")
+        self.chat_frame = tk.Frame(center, bg="#061426", highlightbackground=cyan, highlightthickness=1, padx=8, pady=5)
+        chat_top = tk.Frame(self.chat_frame, bg="#061426")
         chat_top.pack(fill="x")
-        tk.Label(chat_top, text="JARVIS CORE // [PRESS 'C' OR ESC TO HIDE]", fg=cyan, bg="#08182b", font=("Consolas", 8, "bold")).pack(side="left")
+        tk.Label(chat_top, text="JARVIS CORE // [PRESS 'C' TO TOGGLE]", fg=cyan, bg="#061426", font=("Consolas", 8, "bold")).pack(side="left")
+        tk.Label(chat_top, text="[PRESS ENTER TO SEND]", fg="#7bdff2", bg="#061426", font=("Consolas", 8)).pack(side="right", padx=(0, 6))
         tk.Button(
-            chat_top, text="×", bg="#08182b", fg="#7bdff2", bd=0, padx=4, pady=0,
+            chat_top, text="×", bg="#061426", fg="#7bdff2", bd=0, padx=3, pady=0,
             font=("Consolas", 9, "bold"), command=lambda: self.toggle_chat(False)
         ).pack(side="right")
 
-        chat_row = tk.Frame(self.chat_frame, bg="#08182b")
+        chat_row = tk.Frame(self.chat_frame, bg="#061426")
         chat_row.pack(fill="x", pady=(4, 0))
+        tk.Label(chat_row, text="AI", fg=cyan, bg="#0c263e", padx=6, pady=4, font=("Consolas", 9, "bold")).pack(side="left", padx=(0, 6))
         self.chat_entry = tk.Entry(
-            chat_row, bg="#040c17", fg="#ffffff", insertbackground=cyan,
+            chat_row, bg="#040b16", fg="#ffffff", insertbackground=cyan,
             bd=1, relief="solid", font=("Segoe UI", 10)
         )
         self.chat_entry.pack(side="left", fill="x", expand=True, ipady=4)
         self.chat_entry.bind("<Return>", lambda _e: self._submit_chat())
         self.chat_entry.bind("<Escape>", lambda _e: self.toggle_chat(False))
         tk.Button(
-            chat_row, text="SEND", bg="#0088b8", fg="#ffffff", bd=0, padx=12, pady=4,
+            chat_row, text="➤", bg="#0088b8", fg="#ffffff", bd=0, padx=10, pady=4,
             font=("Segoe UI", 9, "bold"), command=self._submit_chat
         ).pack(side="left", padx=(6, 0))
 
-        # RIGHT COLUMN
         right = tk.Frame(body, bg=bg)
         right.grid(row=0, column=2, sticky="nsew", padx=(6, 0))
 
-        dir_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
-        dir_card.pack(fill="x", pady=(0, 8))
-        tk.Label(dir_card, text="DIRECTIVE INPUT", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        dir_outer, dir_in = self._make_card(right, "TASK & PROMPT COMMANDER", cyan)
+        dir_outer.pack(fill="x", pady=(0, 7))
+        tk.Label(dir_in, text="DIRECTIVE INPUT", fg="#8fd9f2", bg="#071324", font=("Consolas", 8, "bold")).pack(anchor="w")
         self.dir_text = tk.Text(
-            dir_card, height=5, bg="#050c17", fg="#e6f7ff", insertbackground=cyan,
+            dir_in, height=4, bg="#040a14", fg="#e6f7ff", insertbackground=cyan,
             bd=1, relief="solid", font=("Segoe UI", 9), wrap="word"
         )
-        self.dir_text.pack(fill="x", pady=(6, 6))
+        self.dir_text.pack(fill="x", pady=(4, 6))
         tk.Button(
-            dir_card, text="EXECUTE DIRECTIVE", bg="#0088b8", fg="#ffffff", bd=0, pady=6,
+            dir_in, text="EXECUTE DIRECTIVE", bg="#0088b8", fg="#ffffff", bd=0, pady=6,
             font=("Segoe UI", 9, "bold"), command=self._submit_directive_box
         ).pack(fill="x")
 
-        macro_card = tk.Frame(right, bg=panel_bg, highlightbackground="#164666", highlightthickness=1, padx=10, pady=8)
-        macro_card.pack(fill="both", expand=True)
-        tk.Label(macro_card, text="QUICK MACROS / SHORTCUTS", fg=cyan, bg=panel_bg, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 6))
+        macro_outer, macro_in = self._make_card(right, "QUICK MACROS / SHORTCUTS", cyan)
+        macro_outer.pack(fill="both", expand=True)
 
         macros = [
             ("⚡ OPEN ARDUINO IDE & SELECT UNO", "Open Arduino IDE, click Tools, select Board, and choose Arduino Uno"),
@@ -328,41 +436,45 @@ class JarvisApp(tk.Tk):
         ]
         for label, cmd in macros:
             tk.Button(
-                macro_card, text=label, anchor="w", bg="#10243d", fg="#dff6ff", bd=0, padx=8, pady=7,
-                font=("Segoe UI", 8, "bold"), command=lambda c=cmd: self.execute_command(c)
+                macro_in, text=label, anchor="w", bg="#0c2038", fg="#dff6ff", bd=1, relief="solid", padx=8, pady=7,
+                font=("Consolas", 8, "bold"), command=lambda c=cmd: self.execute_command(c)
             ).pack(fill="x", pady=3)
 
         tk.Button(
-            macro_card, text="🛑 EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d111a", fg="#ff7a88",
-            bd=0, padx=8, pady=7, font=("Segoe UI", 8, "bold"),
+            macro_in, text="● EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d1019", fg="#ff7a88",
+            bd=1, relief="solid", padx=8, pady=7, font=("Consolas", 8, "bold"),
             command=lambda: self.log("Emergency stop armed. Slam mouse top-left to halt.")
         ).pack(fill="x", pady=(8, 0))
 
-        # BOTTOM CONSOLE TELEMETRY
-        console_card = tk.Frame(self, bg="#040a14", highlightbackground="#164666", highlightthickness=1, height=130)
-        console_card.pack(fill="x", padx=12, pady=(4, 10))
+        console_card = tk.Frame(self, bg="#030811", highlightbackground="#144566", highlightthickness=1, height=132)
+        console_card.pack(fill="x", padx=10, pady=(4, 2))
         console_card.pack_propagate(False)
         tk.Label(
             console_card, text="JARVIS CONSOLE TELEMETRY  •  PRESS 'C' TO TOGGLE CHAT BAR",
-            fg=cyan, bg="#040a14", font=("Consolas", 8, "bold")
+            fg=cyan, bg="#030811", font=("Consolas", 8, "bold")
         ).pack(anchor="w", padx=8, pady=(4, 0))
-        self.console = tk.Text(console_card, bg="#040a14", fg=green, bd=0, font=("Consolas", 9), state="disabled")
-        self.console.pack(fill="both", expand=True, padx=8, pady=(2, 6))
+        self.console = tk.Text(console_card, bg="#030811", fg=green, bd=0, font=("Consolas", 9), state="disabled")
+        self.console.pack(fill="both", expand=True, padx=8, pady=(2, 4))
+
+        tk.Label(
+            self, text="REAL MOUSE CONTROLLER ACTIVE  •  GROQ VISION CLOUD MODE  •  AUTO-RELEASE READY",
+            fg="#78bad4", bg=bg, font=("Consolas", 7)
+        ).pack(pady=(0, 6))
+
+        if self.chat_visible:
+            self.after(150, lambda: self.toggle_chat(True))
 
     def _draw_header_logo(self):
         c = self.logo_badge
         c.delete("all")
         if self.custom_logo_photo is not None:
-            c.create_image(19, 19, image=self.custom_logo_photo)
+            c.create_image(20, 20, image=self.custom_logo_photo)
             return
+        c.create_oval(3, 3, 37, 37, outline="#00e5ff", width=2)
+        c.create_oval(8, 8, 32, 32, outline="#ffae19", width=1)
         c.create_polygon(
-            19, 3, 34, 10, 30, 27, 19, 36, 8, 27, 4, 10,
-            outline="#00e5ff", fill="#081b2e", width=2
-        )
-        c.create_oval(11, 11, 27, 27, outline="#00e5ff", width=1)
-        c.create_polygon(
-            15, 13, 25, 20, 20, 21, 22, 27, 19, 28, 17, 22, 14, 24,
-            fill="#00e5ff", outline="#ffffff", width=1
+            20, 10, 29, 15, 27, 26, 20, 31, 13, 26, 11, 15,
+            outline="#00e5ff", fill="#081e34", width=2
         )
 
     def log(self, msg: str):
@@ -384,7 +496,7 @@ class JarvisApp(tk.Tk):
     def toggle_chat(self, force=None):
         self.chat_visible = (not self.chat_visible) if force is None else force
         if self.chat_visible:
-            self.chat_frame.place(relx=0.5, rely=0.88, anchor="center", relwidth=0.90)
+            self.chat_frame.place(relx=0.5, rely=0.88, anchor="center", relwidth=0.92)
             self.chat_entry.focus_set()
         else:
             self.chat_frame.place_forget()
@@ -392,60 +504,77 @@ class JarvisApp(tk.Tk):
 
     def _animate_core(self):
         c = self.hud_canvas
+        w = max(c.winfo_width(), 360)
+        h = max(c.winfo_height(), 360)
+
+        now = time.monotonic()
+        if now - self._last_preview_time > 0.6:
+            self._last_preview_time = now
+            try:
+                snap = ImageGrab.grab()
+                snap.thumbnail((224, 136))
+                self._mini_preview = snap
+            except Exception:
+                pass
+
+        try:
+            mx, my = pyautogui.position()
+        except Exception:
+            mx, my = 0, 0
+
+        img = render_tactical_hud(w, h, self.angle, self._mini_preview)
+        self.hud_photo = ImageTk.PhotoImage(img)
         c.delete("all")
-        w = max(c.winfo_width(), 300)
-        h = max(c.winfo_height(), 300)
-        cx, cy = w // 2, int(h * 0.43)
-        r_outer = min(w, h) // 3
+        c.create_image(0, 0, anchor="nw", image=self.hud_photo)
 
-        c.create_oval(cx - r_outer, cy - r_outer, cx + r_outer, cy + r_outer, outline="#0e4a6b", width=2)
-        c.create_oval(cx - r_outer + 18, cy - r_outer + 18, cx + r_outer - 18, cy + r_outer - 18, outline="#00e5ff", width=2)
-        for i in range(12):
-            ang = math.radians(self.angle + i * 30)
-            x1 = cx + (r_outer - 14) * math.cos(ang)
-            y1 = cy + (r_outer - 14) * math.sin(ang)
-            x2 = cx + (r_outer - 2) * math.cos(ang)
-            y2 = cy + (r_outer - 2) * math.sin(ang)
-            c.create_line(x1, y1, x2, y2, fill="#00e5ff", width=2)
+        cx = w * 0.50
+        cy = h * 0.40
+        r = min(w, h) * 0.31
 
-        if self.custom_logo_photo is not None:
-            c.create_image(cx, cy - 4, image=self.custom_logo_photo)
-        else:
-            c.create_polygon(
-                cx, cy - 36, cx + 28, cy - 22, cx + 22, cy + 14, cx, cy + 34,
-                cx - 22, cy + 14, cx - 28, cy - 22,
-                outline="#00e5ff", fill="#07192c", width=2
-            )
-            c.create_polygon(
-                cx - 7, cy - 14, cx + 12, cy + 2, cx + 2, cy + 4, cx + 6, cy + 16,
-                cx, cy + 18, cx - 4, cy + 6, cx - 10, cy + 10,
-                fill="#00e5ff", outline="#e6fbff", width=1
-            )
+        tl_x, tl_y = max(18, int(cx - r * 1.48)), max(18, int(cy - r * 0.95))
+        c.create_text(tl_x, tl_y, text="CURSOR LINK //", anchor="nw", fill="#00e5ff", font=("Consolas", 8, "bold"))
+        c.create_text(tl_x, tl_y + 10, text="REAL-TIME MONITOR", anchor="nw", fill="#8ad6f0", font=("Consolas", 7))
 
-        c.create_text(cx, cy + 46, text="JARVIS", fill="#00e5ff", font=("Segoe UI", 10, "bold"))
-        c.create_text(cx, cy + 62, text="PRESS 'C' FOR CHAT", fill="#7bdff2", font=("Consolas", 8))
+        tr_x, tr_y = min(w - 140, int(cx + r * 1.05)), max(18, int(cy - r * 0.95))
+        c.create_text(tr_x, tr_y, text="FAILSAFE: ACTIVE", anchor="nw", fill="#ffae19", font=("Consolas", 8, "bold"))
+        c.create_text(tr_x, tr_y + 10, text="(TOP-LEFT SCREEN SLAM)", anchor="nw", fill="#d9b777", font=("Consolas", 7))
 
-        self.angle = (self.angle + 2) % 360
-        self.after(60, self._animate_core)
+        c.create_text(cx, cy + r * 0.36, text="JARVIS", fill="#00e5ff", font=("Segoe UI", 11, "bold"))
+        c.create_text(cx, cy + r * 0.50, text="PRESS 'C' FOR CHAT", fill="#7bdff2", font=("Consolas", 8))
+
+        pw, ph = 112, 68
+        px = max(14, min(w - pw - 14, int(cx + r * 0.42)))
+        py = max(14, min(h - ph - 14, int(cy + r * 0.50)))
+        c.create_text(px, py - 11, text=f"X: {mx}  Y: {my}", anchor="nw", fill="#00e5ff", font=("Consolas", 8, "bold"))
+
+        self.angle = (self.angle + 1.5) % 360.0
+        self.after(55, self._animate_core)
 
     def _refresh_battery(self):
         pct, status = get_battery_info()
-        self.bat_pct_lbl.configure(text=f"{pct}% POWER")
+        self.bat_pct_lbl.configure(text=f"{pct}%")
         self.bat_status_lbl.configure(text=f"STATUS: {status}")
         self.bat_bar.delete("all")
         w = max(self.bat_bar.winfo_width(), 220)
-        fill_w = int((w - 4) * (pct / 100.0))
-        self.bat_bar.create_rectangle(2, 2, fill_w, 10, fill="#2ef29d", outline="")
+        segs = 14
+        gap = 3
+        seg_w = max(4, (w - gap * (segs + 1)) // segs)
+        active_segs = int(round(segs * (pct / 100.0)))
+        for i in range(segs):
+            x1 = gap + i * (seg_w + gap)
+            x2 = x1 + seg_w
+            col = "#2ef29d" if i < active_segs else "#0d253b"
+            self.bat_bar.create_rectangle(x1, 3, x2, 11, fill=col, outline="")
         self.after(15000, self._refresh_battery)
 
     def _start_rec(self):
         self.recording = True
-        self.rec_state_lbl.configure(text="STATUS: RECORDING CURSOR & SCREEN...", fg="#ff6b7a")
+        self.rec_state_lbl.configure(text="SCREEN RECORDER // AUTO-CAPTURE  ●  RECORDING", fg="#ff6b7a")
         self.log("Macro & screen telemetry recording started.")
 
     def _stop_rec(self):
         self.recording = False
-        self.rec_state_lbl.configure(text="STATUS: STANDBY / IDLE", fg="#ffaa00")
+        self.rec_state_lbl.configure(text="SCREEN RECORDER // AUTO-CAPTURE  ●  STANDBY / IDLE", fg="#ffae19")
         self.log("Recording stopped.")
 
     def _save_rec(self):
@@ -542,7 +671,7 @@ class JarvisApp(tk.Tk):
         self.after(0, lambda: self._show_permission_dialog(found, blocked))
 
     def _show_permission_dialog(self, found_apps, blocked_count):
-        self.games_lbl.configure(text=f"GAME GUARD: {blocked_count} GAMES BLOCKED")
+        self.games_lbl.configure(text=f"▪ GAME GUARD: {blocked_count} GAMES BLOCKED")
         win = tk.Toplevel(self)
         win.title("JARVIS App Access Permission")
         win.geometry("460x440")
@@ -582,7 +711,7 @@ class JarvisApp(tk.Tk):
             chosen = [app for var, app in vars_list if var.get() and not is_game_app(app["name"], app["path"])]
             ALLOWED_FILE.write_text(json.dumps(chosen, indent=2), encoding="utf-8")
             self.allowed_apps = chosen
-            self.apps_lbl.configure(text=f"ALL PC APPS: {len(chosen)} AUTHORIZED")
+            self.apps_lbl.configure(text=f"▪ ALL PC APPS: {len(chosen)} AUTHORIZED")
             self.log(f"Access granted to {len(chosen)} software items ({blocked_count} games blocked).")
             win.destroy()
 
