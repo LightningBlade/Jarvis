@@ -1018,8 +1018,11 @@ class JarvisApp(tk.Tk):
             asset_filename = exe_asset.get("name", f"Jarvis-Setup-v{latest}.exe")
             installer_path = CONFIG_DIR / asset_filename
             urllib.request.urlretrieve(exe_url, installer_path)
-            subprocess.Popen([str(installer_path)], shell=False)
-            self.log(f"Downloaded {asset_filename} (v{latest}) and launched update.")
+            # Without this, the restarted app looks for Python in the old, deleted temp folder
+            env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+            subprocess.Popen([str(installer_path)], shell=False, env=env)
+            self.log(f"Downloaded {asset_filename} (v{latest}). Closing to install it.")
+            self.after(1500, self.destroy)
         except Exception as exc:
             self.log(f"Update check failed: {exc}")
 
