@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import winreg
 from pathlib import Path
@@ -19,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageGrab, ImageTk
 pyautogui.FAILSAFE = True  # Slam cursor to top-left corner to stop immediately
 
 GITHUB_REPO = "LightningBlade/Jarvis"
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.12"
 APP_USER_MODEL_ID = "LightningBlade.Jarvis"
 
 BLOCKED_KEYWORDS = [
@@ -518,9 +519,9 @@ class JarvisApp(tk.Tk):
             ).pack(fill="x", pady=3)
 
         tk.Button(
-            macro_in, text="● EMERGENCY STOP (TOP-LEFT SLAM)", anchor="w", bg="#3d1019", fg="#ff7a88",
+            macro_in, text="■ STOP CURRENT TASK", anchor="w", bg="#3d1019", fg="#ff7a88",
             bd=1, relief="solid", padx=8, pady=7, font=("Consolas", 8, "bold"),
-            command=lambda: self.log("Emergency stop armed. Slam mouse top-left to halt.")
+            command=self.stop_task
         ).pack(fill="x", pady=(8, 0))
 
         console_card = tk.Frame(self, bg="#030811", highlightbackground="#144566", highlightthickness=1, height=132)
@@ -832,8 +833,41 @@ class JarvisApp(tk.Tk):
         if is_game_app(directive):
             self.log("BLOCKED BY GAME GUARD: Games cannot be controlled by JARVIS.")
             return
+        if getattr(self, "busy", False):
+            self.log("Still working on the last request. Press STOP first.")
+            return
+        self.busy = True
+        self.stop_flag = threading.Event()
         self.log(f"Directive: {directive}")
-        threading.Thread(target=self._run_groq_vision, args=(directive,), daemon=True).start()
+        self.iconify()  # get out of the way so the AI can see the screen
+        threading.Thread(target=self._run_task, args=(directive,), daemon=True).start()
+
+    def _run_task(self, directive: str):
+        try:
+            time.sleep(0.8)
+            self._run_groq_vision(directive)
+        finally:
+            self.busy = False
+            self.after(0, self.deiconify)
+
+    def stop_task(self):
+        if getattr(self, "busy", False):
+            self.stop_flag.set()
+            self.log("Stopping...")
+        else:
+            self.log("Nothing is running.")
+
+    def _ask_groq(self, req):
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if exc.code != 429 or attempt == 2:
+                    raise
+                self.log("Groq is busy (rate limit). Trying again in 10 seconds...")
+                if self.stop_flag.wait(10):
+                    raise
 
     SAFE_KEYS = {"enter", "tab", "esc", "backspace", "up", "down", "left", "right",
                  "pageup", "pagedown", "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+f",
@@ -854,6 +888,9 @@ class JarvisApp(tk.Tk):
         chat = getattr(self, "chat_memory", [])
 
         for step in range(1, self.MAX_STEPS + 1):
+            if self.stop_flag.is_set():
+                self.log("Stopped.")
+                return
             shot = ImageGrab.grab()
             shot.thumbnail((1280, 720))
             buf = io.BytesIO()
@@ -903,8 +940,10 @@ class JarvisApp(tk.Tk):
             )
 
             try:
-                with urllib.request.urlopen(req, timeout=40) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
+                data = self._ask_groq(req)
+                if self.stop_flag.is_set():  # stopped while waiting for the AI
+                    self.log("Stopped.")
+                    return
                 content = data["choices"][0]["message"]["content"].split("</think>")[-1].strip()
                 start, end = content.find("{"), content.rfind("}") + 1
                 cmd = json.loads(content[start:end]) if start != -1 else {"action": "say", "note": content}
@@ -956,7 +995,10 @@ class JarvisApp(tk.Tk):
             with urllib.request.urlopen(req, timeout=15) as resp:
                 rel = json.loads(resp.read().decode("utf-8"))
             latest = rel.get("tag_name", "").lstrip("v")
-            if not latest or latest == APP_VERSION:
+            def parts(v):
+                return tuple(int(p) for p in v.split("."))
+
+            if not latest or parts(latest) <= parts(APP_VERSION):
                 self.log(f"Already up to date (v{APP_VERSION}).")
                 return
 
