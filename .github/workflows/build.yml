@@ -1,130 +1,110 @@
-name: Auto Tag and Release Jarvis
+name: Build and Release Jarvis
 
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - ".github/workflows/release.yml"
+    branches: [main]
+    paths-ignore: ["**.md"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Which version number to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 permissions:
   contents: write
 
+concurrency:
+  group: jarvis-${{ github.ref }}
+
 jobs:
-  tag-and-release:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute next version tag and update jarvis.py
-        id: bump
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: |
-          $lastMsg = git log -1 --pretty=%B
-          if ($lastMsg -match "^chore\(release\): bump version to v") {
-            Write-Host "Skipping version bump on release commit."
-            "created=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-            exit 0
-          }
-
-          git fetch --tags --force
-
-          $latestTag = git tag -l "v*" --sort=-v:refname | Select-Object -First 1
-          if (-not $latestTag) {
-            $major = 1
-            $minor = 0
-            $patch = 4
-          } else {
-            $clean = $latestTag.TrimStart("v")
-            $parts = $clean.Split(".")
-            $major = [int]($parts[0])
-            $minor = [int]($parts[1])
-            $patch = ([int]($parts[2])) + 1
-          }
-
-          $newVer = "$major.$minor.$patch"
-          $newTag = "v$newVer"
-
-          $code = Get-Content "jarvis.py" -Raw
-          $updatedCode = [regex]::Replace($code, 'APP_VERSION\s*=\s*"[^"]+"', "APP_VERSION = `"$newVer`"")
-          Set-Content -Path "jarvis.py" -Value $updatedCode -NoNewline
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add jarvis.py
-          git commit -m "chore(release): bump version to $newTag"
-          git push origin HEAD:main
-
-          git tag -a $newTag -m "Release $newTag"
-          git push origin $newTag
-
-          "tag=$newTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "ver=$newVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "created=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-
-      - name: Set up Python
-        if: steps.bump.outputs.created == 'true'
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install build dependencies
-        if: steps.bump.outputs.created == 'true'
+      - name: Install tools
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
           pip install pyinstaller pyautogui pillow
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed" }
+          }
 
-      - name: Build versioned installer
-        if: steps.bump.outputs.created == 'true'
+      - name: Check the code
+        run: python -m py_compile jarvis.py
+
+      - name: Work out the next version
+        id: ver
         shell: pwsh
-        run: |
-          $ver = "${{ steps.bump.outputs.ver }}"
-          $outDir = Join-Path (Get-Location) "Output"
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-
-          pyinstaller --noconfirm --onefile --windowed --name "Jarvis" jarvis.py
-          if (-not (Test-Path "dist\Jarvis.exe")) {
-            throw "PyInstaller did not produce dist\Jarvis.exe"
-          }
-
-          $outName = "Jarvis-Setup-v$ver"
-          $isccCandidates = @(
-            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe"
-          )
-          $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-          if ((Test-Path "installer.iss") -and $iscc) {
-            & $iscc "/DAppVersion=$ver" "/DOutputBaseFilename=$outName" "/O$outDir" "installer.iss"
-          }
-
-          $builtExe = Get-ChildItem -Path $outDir -Filter "$outName*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $builtExe) {
-            Copy-Item "dist\Jarvis.exe" (Join-Path $outDir "$outName.exe") -Force
-          }
-
-          $finalExe = Get-ChildItem -Path $outDir -Filter "Jarvis-Setup-*.exe" | Select-Object -First 1
-          if (-not $finalExe) {
-            throw "No Jarvis-Setup-*.exe asset found in Output."
-          }
-          Write-Host "Prepared release asset: $($finalExe.FullName)"
-
-      - name: Create GitHub Release with installer
-        if: steps.bump.outputs.created == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
+          BUMP: ${{ inputs.bump }}
         run: |
-          $tag = "${{ steps.bump.outputs.tag }}"
-          $asset = Get-ChildItem -Path "Output" -Filter "Jarvis-Setup-*.exe" | Select-Object -First 1
-          if (-not $asset) {
-            throw "No Jarvis-Setup-*.exe asset found in Output."
+          $latest = git tag -l "v*" --sort=-v:refname | Select-Object -First 1
+          if (-not $latest) { $latest = "v1.0.3" }
+          $major, $minor, $patch = [int[]]$latest.TrimStart("v").Split(".")
+          switch ($env:BUMP) {
+            "major" { $major++; $minor = 0; $patch = 0 }
+            "minor" { $minor++; $patch = 0 }
+            default { $patch++ }
           }
-          gh release create $tag $asset.FullName --title "$tag" --generate-notes
+          $ver = "$major.$minor.$patch"
+          $code = Get-Content jarvis.py -Raw
+          $code = $code -replace 'APP_VERSION\s*=\s*"[^"]+"', "APP_VERSION = `"$ver`""
+          Set-Content jarvis.py $code -NoNewline
+          "ver=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Build the app and installer
+        shell: pwsh
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name Jarvis jarvis.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+
+          $name = "Jarvis-Setup-v$env:VER"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VER" "/DOutputBaseFilename=$name" "/OOutput" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          if (-not (Test-Path "Output\$name.exe")) { throw "Installer was not created" }
+
+          $hash = (Get-FileHash "Output\$name.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.exe" | Set-Content "Output\$name.exe.sha256"
+
+      - name: Keep a copy of the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Jarvis-v${{ steps.ver.outputs.ver }}
+          path: Output/
+          retention-days: 14
+
+      - name: Publish the release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          VER: ${{ steps.ver.outputs.ver }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VER"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add jarvis.py
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) { git commit -m "chore(release): bump version to $tag" }
+          git tag -a $tag -m "Release $tag"
+          git push --atomic origin HEAD:main $tag
+          if ($LASTEXITCODE -ne 0) { throw "Push failed" }
+
+          gh release create $tag "Output\Jarvis-Setup-$tag.exe" "Output\Jarvis-Setup-$tag.exe.sha256" --title $tag --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "Release failed" }
