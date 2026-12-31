@@ -1,25 +1,58 @@
-name: Build & Release Cloud Jarvis (Rust)
+name: Auto Tag, Build & Release Cloud Jarvis (Rust)
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    tags-ignore:
+      - "**"
   workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
-  build-windows:
+  auto-release:
+    if: github.actor != 'github-actions[bot]'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Compute next semver tag
+        id: tag
+        shell: pwsh
+        run: |
+          git fetch --tags --force
+          $latestTag = git tag --list "v[0-9]*.[0-9]*.[0-9]*" --sort=-v:refname | Select-Object -First 1
+          if (-not $latestTag) {
+            $nextTag = "v0.1.0"
+          } else {
+            $clean = $latestTag.TrimStart("v")
+            $parts = $clean.Split(".")
+            $major = [int]$parts[0]
+            $minor = [int]$parts[1]
+            $patch = [int]$parts[2] + 1
+            $nextTag = "v$major.$minor.$patch"
+          }
+          Write-Host "Next tag: $nextTag"
+          "next_tag=$nextTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+
       - uses: Swatinem/rust-cache@v2
+
       - name: Build jarvis-app (release)
         run: cargo build --release -p jarvis-app
+
       - name: Package release artifacts
         shell: pwsh
         run: |
@@ -27,10 +60,24 @@ jobs:
           Copy-Item target\release\jarvis-app.exe dist\jarvis.exe
           $hash = (Get-FileHash dist\jarvis.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  jarvis.exe" | Out-File -Encoding ascii dist\SHA256SUMS.txt
-      - name: Upload GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+
+      - name: Create and push git tag
+        shell: pwsh
+        env:
+          NEXT_TAG: ${{ steps.tag.outputs.next_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$env:NEXT_TAG" -m "Release $env:NEXT_TAG"
+          git push origin "refs/tags/$env:NEXT_TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ steps.tag.outputs.next_tag }}
+          name: ${{ steps.tag.outputs.next_tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             dist/jarvis.exe
             dist/SHA256SUMS.txt
