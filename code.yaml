@@ -1,0 +1,36 @@
+name: Build & Release Cloud Jarvis (Rust)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build jarvis-app (release)
+        run: cargo build --release -p jarvis-app
+      - name: Package release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist
+          Copy-Item target\release\jarvis-app.exe dist\jarvis.exe
+          $hash = (Get-FileHash dist\jarvis.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  jarvis.exe" | Out-File -Encoding ascii dist\SHA256SUMS.txt
+      - name: Upload GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/jarvis.exe
+            dist/SHA256SUMS.txt
