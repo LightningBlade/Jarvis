@@ -1,3 +1,5 @@
+mod updater;
+
 use anyhow::Result;
 use jarvis_llm::OpenRouterClient;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +20,19 @@ async fn main() -> Result<()> {
     match args.next().as_deref() {
         Some("--version") => {
             println!("jarvis {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--check-update") => {
+            let info = updater::check_github_release()?;
+            println!(
+                "current={} latest={} update_available={}",
+                info.current_version, info.latest_version, info.update_available
+            );
+            return Ok(());
+        }
+        Some("--update") => {
+            let msg = updater::apply_github_update()?;
+            println!("{msg}");
             return Ok(());
         }
         Some("--list-free-models") => {
