@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jarvis-app",
+    "crates/jarvis-llm",
+    "crates/jarvis-cua",
+    "crates/jarvis-overlay",
+    "crates/jarvis-mcp",
+    "crates/jarvis-vault",
+]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,12 @@
+[package]
+name = "jarvis-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+jarvis-cua = { path = "../jarvis-cua" }
+jarvis-llm = { path = "../jarvis-llm" }
+jarvis-mcp = { path = "../jarvis-mcp" }
+jarvis-overlay = { path = "../jarvis-overlay" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
